@@ -1,0 +1,66 @@
+{
+  "id": "intuition",
+  "name": "线性代数核心直觉",
+  "goal": "从向量与面积理解线性变换，独立解释可逆条件。",
+  "nodes": [
+    {
+      "id": "vec",
+      "stage": "向量基础",
+      "module": "坐标",
+      "title": "向量加法",
+      "requires": [],
+      "task": "画出两次位移的合向量。"
+    },
+    {
+      "id": "basis",
+      "stage": "向量基础",
+      "module": "坐标",
+      "title": "基与坐标",
+      "requires": [
+        "vec"
+      ],
+      "task": "用两组基表示同一个向量。"
+    },
+    {
+      "id": "map",
+      "stage": "线性映射",
+      "module": "矩阵",
+      "title": "矩阵与变换",
+      "requires": [
+        "basis"
+      ],
+      "task": "用两个基向量的像写出矩阵。"
+    },
+    {
+      "id": "area",
+      "stage": "线性映射",
+      "module": "几何",
+      "title": "有向面积",
+      "requires": [
+        "basis"
+      ],
+      "task": "交换两条边，解释符号如何变化。"
+    },
+    {
+      "id": "det",
+      "stage": "综合应用",
+      "module": "行列式",
+      "title": "行列式",
+      "requires": [
+        "map",
+        "area"
+      ],
+      "task": "比较面积缩放与行列式。"
+    },
+    {
+      "id": "inverse",
+      "stage": "综合应用",
+      "module": "逆矩阵",
+      "title": "可逆条件",
+      "requires": [
+        "det"
+      ],
+      "task": "说明面积变为零时为何不能还原。"
+    }
+  ]
+}

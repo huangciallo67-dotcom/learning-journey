@@ -1,0 +1,9 @@
+{
+  "id": "algebra",
+  "name": "线性代数核心直觉",
+  "goal": "用几何直觉解释矩阵，并能独立求解方程组。",
+  "nodes": [
+    {"id":"vector","stage":"向量","module":"几何","title":"向量加法","requires":[],"task":"画出两向量之和并说明坐标变化。"},
+    {"id":"matrix","stage":"矩阵","module":"映射","title":"矩阵乘法","requires":["vector"],"task":"手算两个矩阵的乘积并解释映射顺序。"}
+  ]
+}

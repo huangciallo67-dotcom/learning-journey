@@ -1,0 +1,27 @@
+# Share only the reviewed distribution. New public files need an explicit entry.
+*
+!/.gitignore
+!/LICENSE
+!/README.md
+!/SKILL.md
+!/agents/
+!/agents/openai.yaml
+!/scripts/
+!/scripts/journey.py
+!/scripts/ledger.py
+!/scripts/views.py
+!/assets/
+!/assets/app.js
+!/assets/dashboard.html
+!/assets/style.css
+!/examples/
+!/examples/demo.py
+!/examples/plan.json
+!/references/
+!/references/guide.md
+!/references/demo.png
+!/templates/
+!/templates/plan.json
+!/templates/review.md
+!/tests/
+!/tests/test_journey.py
