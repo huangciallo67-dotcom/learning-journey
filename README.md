@@ -92,3 +92,29 @@ python -B -S -m unittest discover -s tests -v
 - 首次使用请先告知学科 / 教材 / 学习范围，再按需启用可选的定时同步。
 - Windows 解压后双击根目录启动器即可，无需 Chrome 扩展。
 - 本地平台（Codex / Claude Code / Antigravity / Gemini / Cursor / Windsurf）按 `adapters/` 说明调用脚本；网页平台（ChatGPT / DeepSeek / Claude / Kimi / 豆包）复制学习小结后双击 `导入学习小结.bat` 一键入库。
+## 每晚 22:30 自动同步（可选，默认不启用）
+
+是的，这个功能真实存在：`scripts/setup_schedule.ps1` 创建 Windows 计划任务 `LearningJourneyNightlySync`，默认每天 **22:30** 运行 `scripts/auto_sync.py` 做增量同步并刷新 dashboard。
+
+- 增量去重：按内容指纹去重，重复运行不会重复入库。
+- 失败安全：同步失败保留上次游标，不破坏历史记录。
+- 双来源：本地 CLI 日志/目录 + 网页大模型对话收件箱（配置在个人 `learning-data/sync/sources.json`，不入开源仓库）。
+- 随时可查/可卸：`-Status` 查看状态，`-Uninstall` 移除任务，历史数据不受影响。
+- 不会擅自启用：新用户需先告知学科/教材/范围，再手动运行一次 setup 脚本启用。
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\setup_schedule.ps1 -Time "22:30"
+```
+
+## 功能总览
+
+| 功能 | 说明 |
+|---|---|
+| 三层知识树 | 学科 → 章节 → 知识点，已学进度与真实掌握度分开统计，未测不虚报 |
+| 考点清单与公式 | content_outline / formulas 自动抓取，离线公式排版，可复制 LaTeX，无 CDN |
+| 错题解剖舱 | 6 大错因分类、避坑口诀、活跃→改善中→已脱敏流转、一键纠错提示词 |
+| 可视化报告 | 近 30 天节奏图、「学了 vs 真会了」双柱对比、周期成长卡、原生 SVG |
+| 多平台接入 | Codex / Claude Code / Antigravity / Gemini / Cursor / Windsurf 本地脚本；ChatGPT / DeepSeek / Claude / Kimi / 豆包剪贴板一键入库 |
+| 无感存档 | 本地学完自动存档 + 每晚 22:30 可选定时同步 + 剪贴板兜底 |
+| 隐私分离 | 个人数据只在本地 learning-data，开源仓库只有虚构示例；零第三方依赖、离线单文件 dashboard |
+
