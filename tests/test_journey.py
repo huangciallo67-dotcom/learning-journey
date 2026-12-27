@@ -69,6 +69,66 @@ class Journey(unittest.TestCase):
         self.assertNotIn(source, encode(events))
         self.assertEqual(replay(events)["done"], 0)
 
+    def test_progress_and_assessment_are_independent(self):
+        p = self.add("progress", completed=1, by="stage", unit="章", current="矩阵")
+        self.assertEqual((p["learning"]["percent"], p["percent"], p["stage"]), (50, 0, "矩阵"))
+        self.assertEqual(p["focus"], "matrix")
+        self.assertIn("前置", p["next"])
+        self.assertIn("1/2章", markdown(p, True))
+        self.assertEqual(self.add("finish", "matrix")["learning"]["percent"], 100)
+        self.assertEqual(self.add("review", "vector")["learning"]["percent"], 100)
+        self.assertEqual(load(self.root,self.pid)["done"], 0)
+
+    def test_provisional_plan_and_confirmed_scope(self):
+        plan = {**self.plan, "course": dict(basis="自学",scope="入门两章",confirmed=False)}
+        p = self.add("replan",plan=plan)
+        self.assertTrue(p["learning"]["provisional"])
+        self.assertIn("暂定",markdown(p,True))
+        plan["course"]["confirmed"]=True
+        self.assertFalse(self.add("replan",plan=plan)["learning"]["provisional"])
+        plan["course"]["confirmed"]="yes"
+        with self.assertRaises(ValueError):
+            self.add("replan",plan=plan)
+
+    def test_history_import_cli(self):
+        self.cli("log",self.pid,"progress","--by","stage","--unit","章","--completed","1",
+                 "--current","矩阵","--note","旧记录补记","--source-id","previous-study")
+        p=json.loads(self.cli("show",self.pid))
+        self.assertEqual((p["stage"],p["learning"]["percent"],p["assessed"]),("矩阵",50,0))
+        self.assertIn("旧记录补记",Path(self.cli("dashboard")).read_text(encoding="utf-8"))
+
+    def test_progress_rejects_bad_range(self):
+        for count, current in [(3,None),(-1,None),(1,"向量")]:
+            with self.assertRaises(ValueError):
+                self.add("progress", completed=count, by="stage", unit="章", current=current)
+        p = self.add("read", "vector")
+        self.assertEqual(p["learning"]["done"], 0)
+        self.assertEqual(self.master()["learning"]["done"], 1)
+        self.assertEqual(self.assess("bad", score=40)["learning"]["done"], 1)
+
+    def test_sync_sources_and_checkpoint(self):
+        for source in ("codex","chatgpt"):
+            self.cli("sync","bind",source,"--source",source,"--project",self.pid,
+                     "--thread","demo-thread","--after","old","--time","22:30")
+            self.cli("sync","advance",source,"--expected","old","--after","new")
+            cfg=json.loads(self.cli("sync","status",source))
+            self.assertEqual((cfg["after"],cfg["seq"],cfg["mode"]),("new",1,"marked"))
+            self.assertTrue((self.root/"dashboard.html").is_file())
+            self.assertNotIn("demo-thread",(self.root/"dashboard.html").read_text(encoding="utf-8"))
+
+    def test_failed_sync_preserves_cursor(self):
+        import sync
+        from argparse import Namespace
+        self.cli("sync","bind","study","--source","codex","--project",self.pid,
+                 "--thread","demo-thread","--after","a","--time","21:30","--mode","explicit")
+        args = Namespace(link="study",action="advance",expected="a",after="b")
+        with patch("sync.dashboard",side_effect=OSError("disk full")), self.assertRaises(OSError):
+            sync.run(self.root,args)
+        args.expected="stale"
+        with self.assertRaises(ValueError):
+            sync.run(self.root,args)
+        self.assertEqual(sync.binding(self.root,"study")["after"],"a")
+
     def test_roundtrip_and_isolation(self):
         self.add("practice", "vector", note="画图 ✓")
         plan = {**self.plan, "id": "two"}
@@ -212,6 +272,7 @@ class Journey(unittest.TestCase):
         p = load(demo,"intuition")
         self.assertEqual((p["done"],p["percent"],p["focus"]),(2,33,"area"))
         self.assertEqual({n["status"] for n in p["nodes"]},set(STATES))
+        self.assertEqual(p["learning"]["percent"], 50)
         self.assertTrue((demo / "dashboard.html").is_file())
 
 

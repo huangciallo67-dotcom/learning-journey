@@ -4,12 +4,14 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline'">
 <title>学习旅程 · 学习仪表盘</title><style>/*STYLE*/</style></head>
 <body>
+<div id="template-note" style="margin:3rem auto;max-width:42rem;font:18px/1.7 sans-serif"><h1>学习旅程 · 页面模板</h1>这里不含个人记录。请在解压后的根目录双击 <b>Open-Dashboard.cmd</b>（Windows），或让 Codex “生成并打开我的学习仪表盘”。</div>
+<style>body:has(#template-note)>:is(header,main){display:none}</style>
 <header><div class="wrap top">
 <div class="brand"><svg viewBox="0 0 40 40" width="36" height="36" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#156558"/><path d="M6 28 16 12l5 8 5-7 9 15H6Z" fill="#a5e2c3"/><path d="M7 28 18 20l4 4 7-5 6 9Z" fill="#fff"/><circle cx="24" cy="9" r="3" fill="#ffd388"/></svg>学习旅程</div>
 <nav><a href="#home">项目总览</a><a href="#map">知识地图</a><a href="#history">学习记录</a><a href="#report">学习报告</a></nav>
 <span id="stamp"></span></div></header>
 <main class="wrap" id="home">
-<div class="heading"><h1>我的学习项目 <span id="count"></span></h1><span class="muted">进度仅统计已验证掌握的知识点</span></div>
+<div class="heading"><h1>我的学习项目 <span id="count"></span></h1><span class="muted">学习进度按已学完的内容计算，掌握度只计独立验证</span></div>
 <div id="cards"></div>
 <div id="workspace">
 <section class="hero">

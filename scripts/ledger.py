@@ -11,9 +11,9 @@ STATES = dict(not_started="未开始", learning="学习中", practiced="已练�
               mastered="已掌握", needs_review="需要复习")
 ACTIONS = dict(create="建项", replan="重排路线", goal="调整目标", pause="暂停", resume="恢复",
                read="阅读", practice="练习", claim="自评", review="标记复习", quiz="测验",
-               verify="独立验证", checkpoint="续学存档")
+               verify="独立验证", checkpoint="续学存档", finish="学完知识点", progress="课程进度")
 ASSESS = {"quiz", "verify"}
-ADMIN = {"create", "replan", "goal", "pause", "resume", "checkpoint"}
+ADMIN = {"create", "replan", "goal", "pause", "resume", "checkpoint", "progress"}
 
 
 def check(ok, message):
@@ -36,7 +36,12 @@ def required(obj, *keys):
 def validate(plan):
     required(plan, "name", "goal", "id")
     ident(plan["id"])
-    check(set(plan) == {"id", "name", "goal", "nodes"}, "计划字段应为 id、name、goal、nodes")
+    check(set(plan) - {"course"} == {"id", "name", "goal", "nodes"}, "计划字段应为 id、name、goal、nodes，可选 course")
+    if "course" in plan:
+        course = plan["course"]
+        required(course, "basis", "scope")
+        check(set(course) == {"basis", "scope", "confirmed"} and type(course["confirmed"]) is bool,
+              "course 需要 basis、scope 和布尔值 confirmed")
     nodes = plan["nodes"]
     check(isinstance(nodes, list) and nodes, "计划至少包含一个知识点")
     known, stages = set(), []
@@ -53,11 +58,20 @@ def validate(plan):
         known.add(key)
 
 
+def coverage(states, by, unit):
+    groups = {}
+    for n in states.values():
+        groups.setdefault(n[by], []).append(n)
+    done = sum(all(n["studied"] for n in group) for group in groups.values())
+    return dict(by=by, unit=unit, done=done, total=len(groups), percent=done * 100 // len(groups))
+
+
 def replay(events):
     """Recompute all derived fields. Never trust a stored completion percentage."""
     check(events, "空项目")
     states, history, paused, last = {}, [], False, None
     seen_sources = set()
+    by, unit, current = "id", "个知识点", None
     plan = None
     for seq, e in enumerate(events, 1):
         required(e, "kind", "date", "note", "recorded")
@@ -68,6 +82,8 @@ def replay(events):
         allowed = {"version", "seq", "date", "recorded", "kind", "note"}
         if kind in {"create", "replan"}:
             allowed.add("plan")
+        elif kind == "progress":
+            allowed.update(("completed", "by", "unit", "current"))
         elif kind not in ADMIN:
             allowed.add("node")
             if kind in ASSESS:
@@ -94,13 +110,31 @@ def replay(events):
                 old = previous.get(key)
                 if old:
                     check(old["title"] == item["title"], f"{key} 已用于其他内容，换用新 ID")
-                state = dict(status="not_started", passes=[], weak="", score=None, last=None)
+                state = dict(status="not_started", passes=[], weak="", score=None, last=None, studied=False)
                 if old and old["requires"] == item["requires"]:
                     state.update(old)
                 elif old and old["status"] != "not_started":
-                    state.update(status="needs_review", weak="前置变更，需重新验证")
+                    state.update(status="needs_review", weak="前置变更，需重新验证", studied=old["studied"])
                 states[key] = {**state, **item}
             plan = new
+            current = None
+        elif kind == "progress":
+            check(not paused, "项目暂停中")
+            required(e, "by", "unit")
+            by, unit, current = e["by"], e["unit"], e["current"]
+            check(by in {"stage", "id"} and len(unit) <= 12, "无效进度单位")
+            groups = list(dict.fromkeys(n[by] for n in states.values()))
+            count = e["completed"]
+            check(type(count) is int and 0 <= count <= len(groups), "完成数超出计划")
+            check(current is None or (count < len(groups) and current == groups[count]),
+                  "当前学习位置须为已学完范围之后的第一项")
+            completed = set(groups[:count])
+            for n in states.values():
+                if n[by] in completed:
+                    n["studied"] = True
+                    if n["status"] == "not_started":
+                        n["status"] = "learning"
+            last = e["date"]
         elif kind == "goal":
             plan = {**plan, "goal": e["note"]}
         elif kind in {"pause", "resume"}:
@@ -129,6 +163,10 @@ def replay(events):
                         n["status"] = "practiced"
                 elif n["status"] != "needs_review":
                     n["status"] = "practiced"
+            elif kind == "finish":
+                n["studied"] = True
+                if n["status"] == "not_started":
+                    n["status"] = "learning"
             elif kind == "review":
                 n.update(status="needs_review", weak=e["note"], passes=[])
             elif kind == "practice" and n["status"] in ("not_started", "learning"):
@@ -136,6 +174,8 @@ def replay(events):
             elif kind in ("read", "claim") and n["status"] == "not_started":
                 n["status"] = "learning"
         for n in states.values():
+            if n["status"] == "mastered":
+                n["studied"] = True
             n["blocked"] = [states[x]["title"] for x in n["requires"] if states[x]["status"] != "mastered"]
             if n["blocked"] and n["passes"]:
                 n.update(status="needs_review", passes=[], weak="前置尚未通过，需再验证")
@@ -145,24 +185,34 @@ def replay(events):
             event.update(title=states[e["node"]]["title"],
                          blocked=states[e["node"]]["blocked"])
         event.update(done=sum(x["status"] == "mastered" for x in states.values()), total=len(states))
+        event["learning"] = coverage(states, by, unit)
+        event["learning"]["provisional"] = plan.get("course", {}).get("confirmed") is False
+        if current and all(n["studied"] for n in states.values() if n[by] == current):
+            current = None
         history.append(event)
 
     nodes = list(states.values())
     done, total = history[-1]["done"], len(nodes)
     available = [n for n in nodes if n["status"] != "mastered" and not n["blocked"]]
-    focus = min(available, key=lambda n: n["status"] != "needs_review", default=None)
+    focus = min(available, key=lambda n: (n["status"] != "needs_review", n["studied"]), default=None)
+    if current:
+        focus = next((n for n in nodes if n[by] == current and not n["studied"]), focus)
     if paused:
         task = "已暂停，准备好时再恢复。"
     elif not focus:
         task = "当前路线已掌握，可自选一道综合迁移题。"
     else:
         task = focus["task"]
-        if focus["status"] == "needs_review":
+        if focus["blocked"]:
+            task += " 前置待验证：" + "、".join(focus["blocked"]) + "。"
+        elif focus["status"] == "needs_review":
             task = "复测 · " + task
         elif focus["passes"]:
             task = "换一道题独立验证 · " + task
     return {**plan, "nodes": nodes, "paused": paused, "last": last,
             "stage": focus["stage"] if focus else "已完成", "focus": focus and focus["id"],
+            "learning": history[-1]["learning"], "current": current,
+            "assessed": sum(n["score"] is not None for n in nodes),
             "next": task, "done": done, "total": total, "percent": done * 100 // total,
             "weak": [n["id"] for n in nodes if n["weak"]], "history": history}
 

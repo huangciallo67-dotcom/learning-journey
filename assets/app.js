@@ -1,6 +1,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const data = JSON.parse($("data").textContent);
+$("template-note")?.remove();
 const colors = {not_started:"#798b87", learning:"#346cab", practiced:"#795bad", mastered:"#15735d", needs_review:"#bd5b23"};
 const el = (tag, text, cls) => {
   const node = document.createElement(tag);
@@ -29,13 +30,19 @@ function card(item,i){
   b.style.setProperty("--tint",theme[1]);
   const row=el("div",null,"row");
   const icon=/python/i.test(item.name)?"</>":/代数|数学/.test(item.name)?"∑":/英|语/.test(item.name)?"Aa":"✧";
-  row.append(el("span",icon,"icon"),el("strong",item.name),el("b",item.percent+"%"));
-  const track=el("div",null,"track"),fill=el("div");
-  fill.style.width=item.percent+"%";track.append(fill);
-  const meta=el("div",null,"row");
-  const seen=item.nodes.filter(n=>n.status!=="not_started").length;
-  meta.append(el("small","已掌握 "+item.done+" / "+item.total+" · 已记录 "+seen),el("small",item.paused?"已暂停":item.stage));
-  b.append(row,track,meta);b.onclick=()=>selectProject(i);
+  row.append(el("span",icon,"icon"),el("strong",item.name),el("small",item.paused?"已暂停":item.stage));
+  b.append(row);
+  function bar(label,ratio,value,secondary=false){
+    const r=el("div",null,"row metric"),track=el("div",null,"track"),fill=el("div");
+    r.append(el("span",label),el("small",ratio),el("b",value));
+    if(secondary)fill.style.background="#936139";
+    fill.style.width=(secondary?item.percent:item.learning.percent)+"%";
+    track.append(fill);b.append(r,track);
+  }
+  const c=item.learning;
+  bar(c.provisional?"暂定进度":"学习进度",c.done+" / "+c.total+" "+c.unit,c.percent+"%");
+  bar("已验证掌握",item.done+" / "+item.total+" 个知识点",item.assessed?item.percent+"%":"待测",true);
+  b.onclick=()=>selectProject(i);
   return b;
 }
 function selectProject(i){
@@ -43,17 +50,17 @@ function selectProject(i){
   [...$("cards").children].forEach((b,j)=>b.setAttribute("aria-pressed",String(i===j)));
   selected=p.focus || p.nodes[0].id;
   $("eyebrow").textContent=(p.paused?"已暂停":p.focus?"下一步":"已完成")+"　/　"+p.name;
-  $("focus").textContent=get(p.focus)?.title || "当前路线已掌握";
+  $("focus").textContent=p.current && p.learning.by==="stage" ? p.stage+" · 继续学习" : get(p.focus)?.title || "当前路线已掌握";
   $("task").textContent=p.next;
-  $("goal").textContent=p.goal;
+  $("goal").textContent=[p.goal,p.course?.basis,p.course?.scope,p.learning.provisional?"暂定路线":""].filter(Boolean).join(" · ");
   $("copy").textContent="复制续学简报";
   $("stages").replaceChildren();
   [...new Set(p.nodes.map(n=>n.stage))].forEach((name,i)=>{
     const list=p.nodes.filter(n=>n.stage===name), done=list.filter(n=>n.status==="mastered").length;
-    const complete=done===list.length;
-    const b=el("button",null,"stage"+(name===p.stage?" current":complete?" complete":""));
+    const complete=list.every(n=>n.studied);
+    const b=el("button",null,"stage"+(complete?" complete":name===p.stage?" current":""));
     const title=el("span",name);
-    title.append(el("small",done+" / "+list.length+" 已掌握"));
+    title.append(el("small",(complete?"已学完":name===p.stage?"进行中":"已学 "+list.filter(n=>n.studied).length+"/"+list.length)+" · 验证 "+done+"/"+list.length));
     b.append(el("span",complete?"✓":String(i+1).padStart(2,"0"),"step"),title);
     b.onclick=()=>inspect((list.find(n=>n.status!=="mastered")||list[0]).id,true);
     $("stages").append(b);
@@ -96,7 +103,7 @@ function draw(){
     svg("title",{},node,n.title);
     svg("rect",{width:156,height:72,rx:12,fill:"white",stroke:color},node);
     svg("circle",{cx:15,cy:20,r:4,fill:color},node);
-    svg("text",{x:25,y:24,fill:color,"font-size":12},node,data.states[n.status]+(n.blocked.length?" · 待前置":""));
+    svg("text",{x:25,y:24,fill:color,"font-size":12},node,(n.studied&&n.status==="learning"?"已学 · 待验证":data.states[n.status])+(n.blocked.length?" · 待前置":""));
     const title=svg("text",{x:12,y:51,fill:"#203c35","font-size":14,"font-weight":600},node,n.title);
     let str=Array.from(n.title);
     while(title.getComputedTextLength()>132 && str.length) {str.pop();title.textContent=str.join("")+"…";}
@@ -117,7 +124,7 @@ function inspect(id,jump=false){
       sc.scrollTop+=box.top-bounds.top-(sc.clientHeight-box.height)/2;
     }
   }
-  const h=el("h3");h.append(dot(n.status),n.title+" · "+data.states[n.status]);
+  const h=el("h3");h.append(dot(n.status),n.title+" · "+(n.studied?"已学完 · ":"")+(n.studied&&n.status==="learning"?"待验证":data.states[n.status]));
   d.replaceChildren(h,el("small",n.stage+" / "+n.module+"　·　独立通过 "+n.passes.length+" 次　·　最近得分 "+(n.score??"暂无")));
   if(n.requires.length)d.append(el("p","前置："+n.requires.map(k=>get(k).title).join("、")));
   if(n.blocked.length)d.append(el("p","先补习："+n.blocked.join("、"),"warn"));
@@ -156,7 +163,7 @@ function reports(){
   $("gaps").append(el("p","最近学习 · "+(p.last||"尚无确切日期")));
 }
 $("copy").onclick=async()=>{
-  const text=["# "+p.name+" · 续学简报",p.goal,"项目 "+p.id+" · "+p.stage+" · 已掌握 "+p.done+"/"+p.total,
+  const text=["# "+p.name+" · 续学简报",p.goal,"项目 "+p.id+" · "+p.stage+(p.learning.provisional?" · 暂定路线":"")+" · 已学完 "+p.learning.done+"/"+p.learning.total+p.learning.unit+" · 已验证掌握 "+p.done+"/"+p.total,
     "当前："+(p.focus?get(p.focus).title+" ("+p.focus+")":"已完成")+"　"+p.next,...p.weak.map(k=>get(k).title+"："+get(k).weak),
     ...p.history.slice(-6).map(e=>e.date+" "+e.label+" "+(e.title||"")+" "+(e.score!=null?e.score+" 分 ":"")+e.note+(e.blocked?.length?"（前置未通过，未计入掌握）":"")),
     "请用中文辅导，一次只出一道新题，等我作答后再评分和解释。"].join("\n");

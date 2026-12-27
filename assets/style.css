@@ -22,7 +22,7 @@ button:focus-visible,a:focus-visible,select:focus-visible{outline:3px solid #e1a
 .card,.panel,.hero{border:1px solid var(--line);border-radius:19px;background:white;box-shadow:0 3px 5px #21352e03}
 .card{text-align:left;padding:20px 22px;min-width:0;font-weight:400}
 .card[aria-pressed=true]{border-color:var(--green);box-shadow:0 0 0 1px var(--green);background:#fcfffd}
-.card strong{font-size:18px;flex:1}.card b{font:650 24px "Segoe UI",sans-serif}
+.card strong{font-size:18px;flex:1}.card .metric{margin-top:12px;gap:7px;font-size:14px;font-weight:600}.metric small{flex:1}.card .metric b{font:650 17px "Segoe UI",sans-serif}.card .track{margin:5px 0 0}.card .row>small:last-child{max-width:35%}
 .icon{display:grid;place-items:center;width:40px;height:40px;font-size:18px;border-radius:13px;font-weight:700;color:var(--tone);background:var(--tint)}
 .track{height:7px;border-radius:6px;background:#e9efec;margin:16px 0 9px;overflow:hidden}
 .track div{height:100%;background:var(--tone);border-radius:6px}.card small{font-weight:400}

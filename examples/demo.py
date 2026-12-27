@@ -21,6 +21,7 @@ for key, label in [("vec", "合位移"), ("basis", "更换坐标系")]:
         run("log", "intuition", "quiz", key, "--score", score, "--task-id", key+trial,
             "--note", "示例 · " + note + label)
 run("log", "intuition", "practice", "map", "--note", "示例 · 已完成两次矩阵映射练习")
+run("log", "intuition", "finish", "map", "--note", "示例 · 已学完矩阵映射，等待独立测验")
 run("log", "intuition", "quiz", "area", "--task-id", "orientation", "--score", "60",
     "--note", "示例 · 忽略了交换两条边会改变方向")
 run("log", "intuition", "read", "det", "--note", "示例 · 仅预习定义，前置待补")

@@ -6,6 +6,7 @@ from datetime import date, datetime
 from pathlib import Path
 from ledger import (ACTIONS, ADMIN, ASSESS, append, atomic, encode, load, projects,
                     read, stream)
+import sync as sync_sources
 from views import dashboard, markdown, mermaid, report
 
 SKILL_DIR = Path(__file__).resolve().parents[1]
@@ -22,7 +23,7 @@ def data_root(explicit=None):
     root = Path(value or Path.home() / "learning-data").expanduser().resolve()
     if root.is_relative_to(SKILL_DIR) or SKILL_DIR.is_relative_to(root):
         raise ValueError("请把学习数据和 Skill 代码放在彼此独立的目录")
-    for child in ("projects", "exports", "dashboard.html"):
+    for child in ("projects", "exports", "sync", "dashboard.html"):
         if not (root / child).resolve().is_relative_to(root):
             raise ValueError(f"数据路径超出学习目录：{child}")
     return root
@@ -32,8 +33,11 @@ def parser():
     cli = argparse.ArgumentParser(description="学习旅程 · 本地学习档案")
     cli.add_argument("--data", type=Path, help="独立学习数据目录")
     sub = cli.add_subparsers(dest="cmd", required=True)
+    sync_sources.register(sub)
     for key in ("list", "validate", "dashboard"):
-        sub.add_parser(key)
+        cmd = sub.add_parser(key)
+        if key == "dashboard":
+            cmd.add_argument("--open", action="store_true", help="在默认浏览器中打开")
     for key in ("create", "replan"):
         p = sub.add_parser(key)
         p.add_argument("plan", type=Path)
@@ -50,6 +54,10 @@ def parser():
             p.add_argument("--note", required=True)
             p.add_argument("--score", type=float)
             p.add_argument("--task-id")
+            p.add_argument("--by", choices=("stage", "node"))
+            p.add_argument("--unit")
+            p.add_argument("--completed", type=int)
+            p.add_argument("--current")
             p.add_argument("--source-id", help="可选的稳定来源 ID，同项目重复导入会被拒绝")
             p.add_argument("--date")
     r = sub.add_parser("report")
@@ -66,7 +74,11 @@ def output(root, name, ext, text):
 
 
 def summary(p):
-    print(f"{p['id']} · {p['name']} · {p['stage']} · 掌握 {p['done']}/{p['total']}"
+    c = p["learning"]
+    if c["provisional"]:
+        print("暂定路线 · 比例仅针对当前计划")
+    print(f"{p['id']} · {p['name']} · {p['stage']} · 已学完 {c['done']}/{c['total']}{c['unit']}（{c['percent']}%）"
+          f" · 已验证掌握 {p['done']}/{p['total']}"
           f"（{p['percent']}%） · {len(p['history'])} 条记录\n下一步：{p['next']}")
 
 
@@ -75,7 +87,9 @@ def main(argv=None):
     a = cli.parse_args(argv)
     root = data_root(a.data)
     cmd = a.cmd
-    if cmd in ("create", "replan"):
+    if cmd == "sync":
+        sync_sources.run(root, a)
+    elif cmd in ("create", "replan"):
         plan = read(a.plan)
         if not isinstance(plan, dict):
             cli.error("计划必须是 JSON 对象")
@@ -87,6 +101,13 @@ def main(argv=None):
             cli.error("学习记录需要知识点 ID，管理操作无需知识点")
         if a.node:
             fields["node"] = a.node
+        if a.kind == "progress":
+            if not a.by or not a.unit or a.completed is None:
+                cli.error("progress 需要 --by、--unit、--completed")
+            fields.update(by="id" if a.by == "node" else "stage", unit=a.unit,
+                          completed=a.completed, current=a.current)
+        elif any(value is not None for value in (a.by, a.unit, a.completed, a.current)):
+            cli.error("只有 progress 支持课程范围参数")
         if a.kind in ASSESS:
             if a.score is None or not a.task_id:
                 cli.error("独立测评需 --score 和 --task-id")
@@ -100,7 +121,12 @@ def main(argv=None):
     elif cmd in ("list", "validate", "dashboard", "report"):
         items = [load(root, a.id)] if getattr(a, "id", None) else projects(root)
         if cmd == "dashboard":
-            print(dashboard(root, items))
+            path = dashboard(root, items)
+            print(path)
+            if a.open:
+                import webbrowser
+                if not webbrowser.open(path.as_uri()):
+                    cli.error("无法启动默认浏览器，请打开上述文件")
         elif cmd == "report":
             text = report(items, a.mode, date.today())
             output(root, a.mode, "md", text)

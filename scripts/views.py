@@ -15,11 +15,16 @@ def entry(e):
 
 def markdown(p, brief=False):
     node = next((n for n in p["nodes"] if n["id"] == p["focus"]), None)
+    c = p["learning"]
     lines = [f"# {p['name']} · {'续学简报' if brief else '学习档案'}", "",
              f"- 项目 ID：{p['id']}，目标：{p['goal']}",
              f"- 当前阶段：{p['stage']}（{'暂停' if p['paused'] else '启用'}）",
+             f"- 学习进度：已学完 {c['done']}/{c['total']}{c['unit']}（{c['percent']}%）",
              f"- 已验证掌握：{p['done']}/{p['total']}（{p['percent']}%），最近学习：{p['last'] or '尚无确切日期'}",
              f"- 下一步：{p['next']}"]
+    if "course" in p:
+        course = p["course"]
+        lines.append(f"- 课程依据：{course['basis']} · {course['scope']}" + ("（暂定）" if c["provisional"] else ""))
     if node:
         lines.append(f"- 当前知识点：{node['title']}（{node['id']}），有效通过 {min(2,len(node['passes']))}/2")
     lines.extend(["", "## 待复习", ""])
@@ -58,12 +63,17 @@ def periods(p, today):
         b = rows[-1] if rows else a
         def fraction(x):
             return f"{x['done']}/{x['total']}" if x else "未建项"
+        def progress(x):
+            if not x:
+                return "未建项"
+            c = x["learning"]
+            return ("暂定 " if c["provisional"] else "") + f"{c['done']}/{c['total']}{c['unit']}"
         tests = [e for e in rows if e["kind"] in ASSESS]
         practice = sum(e["kind"] == "practice" for e in rows)
         change = b["done"] - (a["done"] if a else 0) if b else 0
         replan = " · 路线有调整，净变化含范围变动" if any(e["kind"] == "replan" for e in rows) else ""
         scores = "、".join(str(x["score"]) for x in tests)
-        return (f"{start} 至 {end} ｜ 已掌握 {fraction(a)} → {fraction(b)}"
+        return (f"{start} 至 {end} ｜ 已学完 {progress(a)} → {progress(b)} · 已验证掌握 {fraction(a)} → {fraction(b)}"
                 f"（净变化 {change:+d}） · 练习 {practice} 次 · 测评 {len(tests)} 次"
                 + (f"（{scores} 分）" if scores else "") + replan + ("" if rows else " · 无新记录"))
     return {"本周": segment(today - timedelta(days=today.weekday()), today),

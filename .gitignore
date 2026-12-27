@@ -10,6 +10,10 @@
 !/scripts/journey.py
 !/scripts/ledger.py
 !/scripts/views.py
+!/scripts/sync.py
+!/Open-Dashboard.cmd
+!/references/sync.md
+!/references/onboarding.md
 !/assets/
 !/assets/app.js
 !/assets/dashboard.html
