@@ -4,6 +4,13 @@ A local-first, zero-dependency Agent Skill for deep cross-subject learning. Thre
 
 同一份离线学习档案可以长期陪伴你学习数学、编程、生物信息或外语。v2 全面升级为 **“三层细粒度知识树 + 个人易错点精细诊断 + 三层无感自动存档 + 原生 SVG 可视化报告 + 全主流大模型通用接入”**，让你学完即可在本地看板直观看到真实掌握度与反复踩坑点，彻底告别每次手动提醒存档。
 
+## 首次使用流程
+
+- 本工具不会自动翻阅你的全部聊天，也不会擅自创建系统定时任务。
+- 首次使用请先投喂：**学科、教材版本、学习范围/目标**（例如：线性代数、同济第七版、前五章期末复习），再按需启用可选的定时同步。
+- Windows 解压后双击根目录启动器即可，无需 Chrome 扩展。
+- 本地平台（Codex / Claude Code / Antigravity / Gemini / Cursor / Windsurf）按 `adapters/` 说明调用脚本；网页平台（ChatGPT / DeepSeek / Claude / Kimi / 豆包）复制学习小结后双击 `导入学习小结.bat` 一键入库。
+
 ## 示例看板（虚构数据）
 
 ![Dashboard](assets/screenshots/dashboard_top.png)
@@ -94,12 +101,7 @@ python -B -S -m unittest discover -s tests -v
 
 采用 [MIT License](LICENSE)。
 
-## 首次使用流程
 
-- 本工具不会自动翻阅你的全部聊天，也不会擅自创建系统定时任务。
-- 首次使用请先告知学科 / 教材 / 学习范围，再按需启用可选的定时同步。
-- Windows 解压后双击根目录启动器即可，无需 Chrome 扩展。
-- 本地平台（Codex / Claude Code / Antigravity / Gemini / Cursor / Windsurf）按 `adapters/` 说明调用脚本；网页平台（ChatGPT / DeepSeek / Claude / Kimi / 豆包）复制学习小结后双击 `导入学习小结.bat` 一键入库。
 ## 每晚 22:30 自动同步（可选，默认不启用）
 
 是的，这个功能真实存在：`scripts/setup_schedule.ps1` 创建 Windows 计划任务 `LearningJourneyNightlySync`，默认每天 **22:30** 运行 `scripts/auto_sync.py` 做增量同步并刷新 dashboard。
