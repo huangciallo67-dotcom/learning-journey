@@ -10,6 +10,14 @@ A local-first, zero-dependency Agent Skill for deep cross-subject learning. Thre
 ![Dashboard](assets/screenshots/dashboard_mid.png)
 ![Dashboard](assets/screenshots/dashboard_low.png)
 
+**离线公式渲染**
+
+![Formulas](assets/screenshots/formulas.png)
+
+**知识图谱（前置依赖）**
+
+![Knowledge graph](assets/screenshots/graph.png)
+
 ## 核心特性（v2）
 
 - **100% 离线、零第三方依赖**：全部脚本仅用 Python 3.12 标准库；`dashboard.html` 为单文件自包含快照，全部图表与依赖图采用纯原生内联 SVG（严禁外网 CDN，严禁运行时 `fetch` 本地文件），直接双击即可在 Windows 桌面与手机浏览器流畅打开。
