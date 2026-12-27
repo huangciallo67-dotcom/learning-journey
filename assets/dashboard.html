@@ -1,52 +1,256 @@
 <!doctype html><!-- learning-journey -->
-<html lang="zh-CN"><head><meta charset="utf-8">
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline'">
-<title>学习旅程 · 学习仪表盘</title><style>/*STYLE*/</style></head>
+<title>学习旅程 v2 · 本地智能学习仪表盘</title>
+<style>/*STYLE*/</style>
+</head>
 <body>
-<div id="template-note" style="margin:3rem auto;max-width:42rem;font:18px/1.7 sans-serif"><h1>学习旅程 · 页面模板</h1>这里不含个人记录。请在解压后的根目录双击 <b>Open-Dashboard.cmd</b>（Windows），或让 Codex “生成并打开我的学习仪表盘”。</div>
-<style>body:has(#template-note)>:is(header,main){display:none}</style>
-<header><div class="wrap top">
-<div class="brand"><svg viewBox="0 0 40 40" width="36" height="36" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#156558"/><path d="M6 28 16 12l5 8 5-7 9 15H6Z" fill="#a5e2c3"/><path d="M7 28 18 20l4 4 7-5 6 9Z" fill="#fff"/><circle cx="24" cy="9" r="3" fill="#ffd388"/></svg>学习旅程</div>
-<nav><a href="#home">项目总览</a><a href="#map">知识地图</a><a href="#history">学习记录</a><a href="#report">学习报告</a></nav>
-<span id="stamp"></span></div></header>
+<div id="template-note" style="margin:3rem auto;max-width:42rem;font:17px/1.75 sans-serif;padding:0 1rem">
+  <h1>学习旅程 v2 · 页面模板</h1>
+  <p>这里不含个人学习记录。请双击根目录 <b>Open-Dashboard.cmd</b> 生成并打开个人离线仪表盘，或运行 <code>python -B scripts/journey.py dashboard --open</code>。</p>
+</div>
+<style>body:has(#template-note)>:is(header,main,#toast){display:none}</style>
+
+<header>
+  <div class="wrap top">
+    <div class="brand">
+      <svg viewBox="0 0 40 40" width="34" height="34" aria-hidden="true">
+        <rect width="40" height="40" rx="12" fill="#136456"/>
+        <path d="M6 28 16 12l5 8 5-7 9 15H6Z" fill="#9de0bf"/>
+        <path d="M7 28 18 20l4 4 7-5 6 9Z" fill="#fff"/>
+        <circle cx="24" cy="9" r="3" fill="#ffd280"/>
+      </svg>
+      <span>学习旅程 <em class="ver">v2</em></span>
+    </div>
+    <nav aria-label="主导航">
+      <a href="#home">总览</a>
+      <a href="#diagnostics">易错诊断舱</a>
+      <a href="#report">学习报告</a>
+      <a href="#map">知识树与依赖图</a>
+      <a href="#history">学习记录</a>
+    </nav>
+    <div class="sync-pill" id="sync-pill" title="最近一次自动存档或同步状态">
+      <i class="sync-dot" id="sync-dot"></i>
+      <span id="stamp">离线快照</span>
+    </div>
+  </div>
+</header>
+
 <main class="wrap" id="home">
-<div class="heading"><h1>我的学习项目 <span id="count"></span></h1><span class="muted">学习进度按已学完的内容计算，掌握度只计独立验证</span></div>
-<div id="cards"></div>
-<div id="workspace">
-<section class="hero">
-<svg class="art" viewBox="0 0 640 268" preserveAspectRatio="xMaxYMax meet" aria-hidden="true">
-<defs>
-<linearGradient id="ridge" x2="1" y2="1"><stop stop-color="#8fc5b5"/><stop offset="1" stop-color="#448f82"/></linearGradient>
-<linearGradient id="mist"><stop stop-color="#e5f3eb"/><stop offset="1" stop-color="#e5f3eb" stop-opacity="0"/></linearGradient>
-<g id="tree"><path d="M0 0 -8 18 -4 17 -11 29 -6 27 -15 43H15L6 27 11 29 4 17 8 18Z"/><path stroke="currentColor" stroke-width="3" d="M0 39v11"/></g>
-</defs>
-<circle cx="462" cy="83" r="55" fill="#ffda8d"/>
-<path d="M290 60h88q-11-14-25-10-14-24-35-2-20-2-28 12M492 95h110q-6-15-28-12-18-32-49-2-22-2-33 14" fill="#fff" opacity=".72"/>
-<path d="M0 193 120 123 160 147 273 86 335 132 396 103 499 145 591 85 640 108V268H0" fill="#b6d8c9"/>
-<path d="m197 192 136-88 19 12 56-56 34 27 14 2 77 80L640 97v171H90" fill="url(#ridge)"/>
-<path d="m353 115 55-55 34 27 14 2 25 26-43-15-12 8-23-20-17 20-10-7Z" fill="#fffef4"/>
-<path d="m408 60 34 27 14 2 85 87-87-22-33-36 5-10Z" fill="#387f75" opacity=".36"/>
-<path d="M0 180Q109 96 246 167T505 172Q588 133 640 146V268H0" fill="#68a58d"/>
-<path d="M0 230Q150 198 262 201T474 170Q525 149 640 210V268H0" fill="#32816e"/>
-<path d="M444 268Q329 221 468 211T488 167Q547 192 470 202T498 268" fill="#ffe2a1"/>
-<path d="M490 169v-46" stroke="#213f39" stroke-width="3"/><path d="m491 123 32 9-32 10Z" fill="#ef7548"/>
-<path d="M0 193Q155 129 306 219L427 268H0M504 268Q624 192 640 188V268" fill="#1e6056"/>
-<g fill="#1c5b52" color="#1c5b52"><use href="#tree" transform="translate(590 142) scale(1.8)"/><use href="#tree" transform="translate(627 116) scale(2.25)"/><use href="#tree" x="553" y="191"/><use href="#tree" transform="translate(303 155) scale(1.55)"/><use href="#tree" x="333" y="185"/></g>
-<path d="M240 72q9-3 15 5 3-9 13-10m1-11q6-2 10 3 2-6 9-7" fill="none" stroke="#438479" stroke-width="2.4" stroke-linecap="round"/>
-<rect width="290" height="268" fill="url(#mist)"/></svg>
-<div class="heroText"><div id="eyebrow"></div><h2 id="focus"></h2><p id="task"></p><div class="actions"><button class="solid" id="inspect">查看知识点 ↗</button><button id="copy">复制续学简报</button></div></div>
-</section>
-<div class="panel route"><div class="heading"><h2>阶段路线</h2><span id="goal" class="muted"></span></div><div id="stages"></div></div>
-<div class="panel" id="map"><div class="heading"><h2>知识依赖图</h2><button id="weak">查看薄弱点</button></div>
-<div id="legend"></div>
-<div id="scroll" tabindex="0" aria-label="知识图，可横向滚动"><svg id="graph" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="从前置知识指向后续内容"></svg></div>
-<div class="hint">箭头从前置指向后续知识点 · 点击节点查看证据与任务 · 图较宽时可横向滑动</div>
-<div id="detail" tabindex="-1"></div></div>
-<div class="bottom"><section class="panel" id="history"><div class="heading"><h2>学习记录</h2><select id="filter" aria-label="筛选记录"><option value="">全部记录</option><option value="test">测评</option><option value="practice">练习</option><option value="review">复习</option></select></div><div id="timeline"></div><button id="more">展开更多</button></section>
-<section class="panel" id="report"><div class="heading"><h2>学习报告</h2><button id="switch">月度对比</button></div><div id="period"></div><div id="gaps"></div></section></div>
-</div><footer>学习旅程 · 本地离线快照　更新学习记录后请重新生成</footer>
+  <!-- 1. Top Overview & Subject Dual-Progress Cards -->
+  <section class="section-head">
+    <div>
+      <h1>学习总览 <span id="count" class="badge-count">0</span></h1>
+      <p class="muted">学习进度按已学完内容统计 · 真实掌握度只计独立验证（未测项绝不虚报）</p>
+    </div>
+    <div class="sync-meta muted" id="sync-meta"></div>
+  </section>
+
+  <div id="cards" class="cards-grid"></div>
+
+  <div id="workspace">
+    <!-- Hero + Today's Top 3 Priority Review Tasks -->
+    <div class="overview-split">
+      <section class="hero">
+        <svg class="art" viewBox="0 0 640 268" preserveAspectRatio="xMaxYMax meet" aria-hidden="true">
+          <defs>
+            <linearGradient id="ridge" x2="1" y2="1"><stop stop-color="#8cc4b4"/><stop offset="1" stop-color="#3c8a7d"/></linearGradient>
+            <linearGradient id="mist"><stop stop-color="#e5f3ec"/><stop offset="1" stop-color="#e5f3ec" stop-opacity="0"/></linearGradient>
+          </defs>
+          <circle cx="474" cy="78" r="50" fill="#ffd98a"/>
+          <path d="M0 198 128 128 175 152 284 92 346 138 408 108 510 148 595 90 640 112V268H0" fill="#b7dacb"/>
+          <path d="m204 198 134-88 20 12 56-56 34 27 14 2 76 78L640 100v168H96" fill="url(#ridge)"/>
+          <path d="M0 184Q115 104 252 172T512 176Q590 138 640 150V268H0" fill="#63a189"/>
+          <path d="M0 232Q156 200 268 204T480 174Q530 154 640 212V268H0" fill="#2c7c69"/>
+          <path d="M490 172v-46" stroke="#1e3c36" stroke-width="3"/><path d="m491 126 32 9-32 10Z" fill="#e56b43"/>
+          <rect width="310" height="268" fill="url(#mist)"/>
+        </svg>
+        <div class="hero-text">
+          <div id="eyebrow"></div>
+          <h2 id="focus"></h2>
+          <p id="task"></p>
+          <p id="goal" class="goal-line"></p>
+          <div class="actions">
+            <button class="solid" id="inspect">定位当前知识点 ↗</button>
+            <button id="copy">复制续学简报</button>
+          </div>
+        </div>
+      </section>
+
+      <aside class="panel priority-panel" aria-label="今日最优先复习">
+        <div class="panel-head">
+          <div>
+            <h2>今日最优先复习 Top 3</h2>
+            <span class="muted">按高频错因、薄弱复测、已学待测自动排序</span>
+          </div>
+          <div class="seg-mini" id="top3-scope">
+            <button type="button" data-scope="project" aria-pressed="true">当前学科</button>
+            <button type="button" data-scope="all" aria-pressed="false">全部学科</button>
+          </div>
+        </div>
+        <div id="top3-list" class="top3-list"></div>
+      </aside>
+    </div>
+
+    <!-- 2. Personal Weakness & Error Pattern Diagnostic Cockpit -->
+    <section class="panel cockpit" id="diagnostics">
+      <div class="panel-head">
+        <div>
+          <h2>个人薄弱点 & 易错点精细诊断舱</h2>
+          <span class="muted">跨学科错因聚合 · 高频/长期未脱敏自动标红 · 一键生成靶向纠错题</span>
+        </div>
+        <div class="seg-mini" id="diag-scope">
+          <button type="button" data-scope="project" aria-pressed="true">当前学科</button>
+          <button type="button" data-scope="all" aria-pressed="false">全部学科</button>
+        </div>
+      </div>
+
+      <div id="high-risk-banner" class="risk-banner" hidden></div>
+
+      <div class="diag-charts">
+        <div class="chart-card">
+          <div class="chart-title">
+            <strong>个人错因分布排行</strong>
+            <span class="muted">点击条形图可筛选下方易错点</span>
+          </div>
+          <div id="error-bar-wrap" class="svg-box"></div>
+        </div>
+        <div class="chart-card">
+          <div class="chart-title">
+            <strong>薄弱点脱敏进度</strong>
+            <span class="muted">活跃 → 改善中 → 已复测脱敏</span>
+          </div>
+          <div id="error-donut-wrap" class="svg-box"></div>
+        </div>
+      </div>
+
+      <div class="filter-bar">
+        <div class="chip-group" id="diag-status-chips" role="group" aria-label="按易错点状态筛选"></div>
+        <div class="chip-group" id="diag-cat-chips" role="group" aria-label="按错因类别筛选"></div>
+      </div>
+
+      <div id="error-cards" class="error-cards-grid"></div>
+    </section>
+
+    <!-- 3. Visual Learning Report (Week / Month / All) -->
+    <section class="panel" id="report">
+      <div class="panel-head">
+        <div>
+          <h2>可视化学习报告</h2>
+          <span id="report-range" class="muted"></span>
+        </div>
+        <div class="seg" id="report-tabs" role="tablist" aria-label="报告周期切换">
+          <button type="button" data-period="week" aria-pressed="true">本周</button>
+          <button type="button" data-period="month" aria-pressed="false">本月</button>
+          <button type="button" data-period="all" aria-pressed="false">全部</button>
+        </div>
+      </div>
+
+      <div id="growth-kpis" class="kpi-grid"></div>
+      <div id="report-summary-strip" class="summary-strip"></div>
+
+      <div class="report-charts">
+        <div class="chart-card">
+          <div class="chart-title">
+            <strong>近 30 天学习节奏分布</strong>
+            <div class="mini-legend">
+              <span><i class="swatch sw-learn"></i>新学</span>
+              <span><i class="swatch sw-practice"></i>练习</span>
+              <span><i class="swatch sw-quiz"></i>测验</span>
+              <span><i class="swatch sw-review"></i>错题复盘</span>
+            </div>
+          </div>
+          <div id="rhythm-wrap" class="svg-box"></div>
+        </div>
+        <div class="chart-card">
+          <div class="chart-title">
+            <strong>各章节「学了 vs 真会了」双柱对比</strong>
+            <div class="mini-legend">
+              <span><i class="swatch sw-studied"></i>已学完率</span>
+              <span><i class="swatch sw-mastered"></i>真实掌握率</span>
+            </div>
+          </div>
+          <div id="chapter-chart-wrap" class="svg-box"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. Drill-down 3-Level Chapter Tree + Interactive SVG Dependency Graph -->
+    <section class="panel" id="map">
+      <div class="panel-head">
+        <div>
+          <h2>三层章节知识树 & 知识依赖图</h2>
+          <span class="muted">学科 → 章节 → 具体知识点 · 点击节点联动高亮与定位详情</span>
+        </div>
+        <div class="tree-tools">
+          <button type="button" id="expand-all">展开全部章节</button>
+          <button type="button" id="collapse-all">折叠全部</button>
+        </div>
+      </div>
+
+      <div class="chip-group tree-filters" id="tree-filters" role="group" aria-label="按掌握状态筛选知识点"></div>
+
+      <div id="chapter-tree" class="chapter-tree"></div>
+
+      <div class="graph-block">
+        <div class="chart-title">
+          <strong>知识前置依赖图（SVG）</strong>
+          <div id="legend" class="mini-legend"></div>
+        </div>
+        <div id="scroll" tabindex="0" aria-label="知识依赖图，可横向滚动">
+          <svg id="graph" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="从前置知识指向后续内容"></svg>
+        </div>
+        <div class="hint">箭头从前置指向后续知识点 · 点击知识树或图中任意节点联动查看详情、测验记录与纠错提示词</div>
+        <div id="detail" tabindex="-1"></div>
+      </div>
+    </section>
+
+    <!-- 5. Structured Learning Timeline -->
+    <section class="panel" id="history">
+      <div class="panel-head">
+        <div>
+          <h2>结构化学习记录时间线</h2>
+          <span class="muted">展示来源平台、存档方式、章节知识点、成绩与暴露错因</span>
+        </div>
+        <div class="timeline-controls">
+          <div class="seg-mini" id="hist-scope">
+            <button type="button" data-scope="project" aria-pressed="true">当前学科</button>
+            <button type="button" data-scope="all" aria-pressed="false">全部学科</button>
+          </div>
+          <select id="platform-filter" aria-label="按来源平台筛选">
+            <option value="">全部来源</option>
+          </select>
+          <select id="filter" aria-label="按记录类型筛选">
+            <option value="">全部记录</option>
+            <option value="mistakes_tests">仅含错题或测验</option>
+            <option value="test">独立测验</option>
+            <option value="practice">练习</option>
+            <option value="review">易错与复盘</option>
+            <option value="progress">学习进度与学完</option>
+          </select>
+        </div>
+      </div>
+      <div id="timeline" class="timeline-list"></div>
+      <div class="more-wrap"><button id="more" type="button">展开更多记录</button></div>
+    </section>
+  </div>
+
+  <footer>学习旅程 v2 · 100% 本地离线单文件快照 · 纯原生内联 SVG 渲染</footer>
 </main>
-<dialog><form method="dialog"><button aria-label="关闭">关闭</button></form><h2>续学简报</h2><textarea readonly aria-label="续学简报"></textarea><p>已选中文本，可手动复制到 ChatGPT。</p></dialog>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<dialog id="copy-dialog">
+  <form method="dialog"><button aria-label="关闭">关闭</button></form>
+  <h2 id="dialog-title">复制提示词 / 续学简报</h2>
+  <textarea readonly aria-label="可复制文本"></textarea>
+  <p class="muted">已自动全选，按 Ctrl+C 复制后可粘贴到任意大模型对话中。</p>
+</dialog>
+
 <script type="application/json" id="data">/*DATA*/</script>
-<script>/*APP*/</script></body></html>
+<script>/*APP*/</script>
+</body>
+</html>

@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "schedule_time": "22:30",
+  "note": "通用同步配置模板：请复制到你的私有数据目录 <learning-data>/sync/sources.json 后再填写真实路径与对话标识，切勿提交到开源仓库。",
+  "sources": [
+    {
+      "name": "local-inbox",
+      "type": "local",
+      "enabled": true,
+      "platform": "local",
+      "mode": "smart",
+      "path": "<你的私有数据目录>/sync/inbox",
+      "glob": ["*.md", "*.txt", "*.json", "*.jsonl"],
+      "note": "来源 A：本地学习笔记、Markdown 小结或导出的对话日志目录（不消耗大模型额度）"
+    },
+    {
+      "name": "local-codex-logs",
+      "type": "local",
+      "enabled": false,
+      "platform": "codex",
+      "mode": "smart",
+      "path": "%USERPROFILE%/.codex/sessions",
+      "glob": ["*.jsonl"],
+      "recursive": true,
+      "start_from_now": true,
+      "include_keywords": ["【学习小结】", "learning-journey", "复习", "习题", "测验"],
+      "note": "来源 A（可选）：自动扫描本地 CLI Agent 学习对话日志（通过关键词与工程抗噪过滤避免误收开发会话）"
+    },
+    {
+      "name": "web-chatgpt-example",
+      "type": "web",
+      "enabled": false,
+      "platform": "chatgpt",
+      "project": "algebra",
+      "mode": "smart",
+      "bridge_type": "inbox_file",
+      "inbox_file": "sync/inbox/web-chatgpt.json",
+      "after": "<首次检查的起始消息ID>",
+      "note": "来源 B：支持 inbox_file（浏览器桥接落盘 JSON）、command（本机只读桥接脚本）或 cdp_check"
+    }
+  ]
+}

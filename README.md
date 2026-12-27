@@ -1,121 +1,94 @@
-# Learning Journey · 学习旅程
+# Learning Journey v2 · 学习旅程
 
-A local-first Agent Skill for learning across subjects. Plan a route, record practice and independent assessments, and explore an offline dashboard. Python 3.12 standard library · MIT · Chinese interface.
+A local-first, zero-dependency Agent Skill for deep cross-subject learning. Three-level knowledge tree, personal error-pattern diagnostics, frictionless 3-layer auto-archiving, native inline SVG offline dashboard, and universal adapters for all mainstream LLMs. Python 3.12 standard library only · MIT · Chinese interface.
 
-同一份学习档案可以跟着你学数学、编程或外语。每次续学，先看上一次遇到的困难、还有哪些前置没通过，再决定要练什么。阅读、练习和独立测验分开记录，暂停多久都不会扣分。
+同一份离线学习档案可以长期陪伴你学习数学、编程、生物信息或外语。v2 全面升级为 **“三层细粒度知识树 + 个人易错点精细诊断 + 三层无感自动存档 + 原生 SVG 可视化报告 + 全主流大模型通用接入”**，让你学完即可在本地看板直观看到真实掌握度与反复踩坑点，彻底告别每次手动提醒存档。
 
-![虚构线性代数课程的离线仪表盘，展示阶段路线与五种知识点状态](references/demo.png)
+## 示例看板（虚构数据）
 
-## 下载后怎么打开
+![Dashboard](assets/screenshots/dashboard_top.png)
+![Dashboard](assets/screenshots/dashboard_mid.png)
+![Dashboard](assets/screenshots/dashboard_low.png)
 
-[下载 ZIP](https://github.com/huangciallo67-dotcom/learning-journey/archive/refs/heads/main.zip) 并完整解压。在 Windows 安装 Python 3.12 后，双击根目录的 **Open-Dashboard.cmd**。它读取本机学习库、生成最新 HTML 并打开默认浏览器。首次没有项目时显示空档案。更新数据后可重跑此入口；直接打开已生成的 dashboard.html 是查看上次快照。assets/dashboard.html 只是空模板。打开仪表盘本身不访问在线聊天。
+## 核心特性（v2）
 
-## 一分钟试用
+- **100% 离线、零第三方依赖**：全部脚本仅用 Python 3.12 标准库；`dashboard.html` 为单文件自包含快照，全部图表与依赖图采用纯原生内联 SVG（严禁外网 CDN，严禁运行时 `fetch` 本地文件），直接双击即可在 Windows 桌面与手机浏览器流畅打开。
+- **三层细粒度知识树**：`学科 → 章节 (chapter) → 具体知识点 (topic)`，每个知识点独立记录学习状态（未开始 / 学习中 / 已学完）与真实掌握状态（待测 / 薄弱 / 需复习 / 已掌握），由知识点自动向上汇总，未测验节点始终保持“待测”绝不虚报。
+- **个人易错点精细诊断舱**：统一 6 大跨学科错因类别（`概念混淆`、`符号/计算粗心`、`参数/边界分类遗漏`、`步骤跳步/格式不规范`、`前置知识断层`、`看懂不会独立写`，支持自定义扩展），记录踩坑频次、避坑口诀与 `活跃易错 → 改善中 → 已复测脱敏` 完整流转，每条自带 **一键复制靶向纠错提示词**。
+- **三层联动“无感自动存档”**：
+  1. **本地 Agent 学完即静默存档**：通过 `SKILL.md` 及 `adapters/` 规则钩子，讲完小节、批改练习或暴露错因时自动调用 `journey.py auto-record` 落盘并刷新看板。
+  2. **每晚定时增量同步（智能双模式）**：`scripts/auto_sync.py` + `scripts/setup_schedule.ps1` 支持来源 A（本地 CLI 日志/目录）与来源 B（网页大模型对话桥接/收件箱），无需强迫打暗号即可从自然学习对话中提炼知识点与错因，按内容指纹严格去重，失败保留上次游标绝不破坏历史。
+  3. **跨端剪贴板兜底**：双击 `导入学习小结.bat` 读取剪贴板，无论是否带 `【学习小结】` 口令均可一键解析入库并刷新看板。
+- **原生 SVG 可视化学习报告**：支持 **本周 / 本月 / 全部** 切换，含近 30 天学习节奏图（不做惩罚性打卡）、各章节“学了 vs 真会了”双柱对比图（揪出假性熟练）、周期成长对比卡、可下钻章节知识树与结构化学习时间线。
 
-在安装了 Python 3.12 的电脑上运行以下命令。若系统用 `python3` 启动 Python，请替换命令中的 `python`。
+## 快速开始
 
-~~~sh
-git clone https://github.com/huangciallo67-dotcom/learning-journey.git
-cd learning-journey
+### 1. 一分钟试用演示看板
+
+```sh
 python -B examples/demo.py ../learning-demo
-~~~
+```
 
-双击新建的 `../learning-demo/dashboard.html`。这是虚构示例，六个知识点中学完了三个（50%），有两个通过独立验证（33%）。点开“有向面积”查看失分原因，切换到“行列式”看前置条件。若试用目录已经存在，请换一个空闲路径。
+打开新建的 `../learning-demo/dashboard.html`，即可体验完整的三层知识树、高频易错预警、原生 SVG 报告与靶向提示词复制。
 
-## 用 Agent 学习
+### 2. 打开个人仪表盘 / 手动同步 / 剪贴板导入（Windows）
 
-把仓库目录以 `learning-journey` 为名放到支持 [Agent Skills](https://agentskills.io/specification) 的客户端技能目录。在 Codex 中可将 Skill 放到 `~/.codex/skills/learning-journey`，自定义 CODEX_HOME 时使用其下的 skills。已有副本先核对版本。新开对话后可以这样使用。
+- **Open-Dashboard.cmd**：刷新并打开个人离线仪表盘。
+- **立即同步学习记录.bat**：立刻执行一次本地与已配置来源的增量同步并刷新看板。
+- **导入学习小结.bat**：手机端或纯网页聊完后复制文本，双击自动解析去重并打开最新看板。
 
-- “用 $learning-journey 为我规划 Python 入门路线，目标是独立分析表格。”
-- “今天读了字符串一节，在提示下完成两个例子，请帮我登记。”
-- “我觉得自己掌握了，换个情境测试我。等我交答案再解释。”
-- “展示所有项目，列出薄弱点，帮我重排下一阶段。”
-- “生成本周报告，对比上个月和这个月的进度。”
+### 3. 配置每晚定时自动同步（Windows 计划任务）
 
-在其他聊天工具中，可以点“复制续学简报”，把 Markdown 粘贴给辅导助手，答完题后用 [复盘模板](templates/review.md) 带回结果。本地使用无需 Chrome 扩展或网站登录。纯网页对话无法直接写入本机文件。
+```powershell
+# 默认每晚 22:30 自动增量同步并刷新 dashboard.html
+powershell -ExecutionPolicy Bypass -File scripts\setup_schedule.ps1 -Time "22:30"
 
-## 第一次用，或者已经学了一半
+# 查看状态 / 卸载任务（不影响历史学习数据）
+powershell -ExecutionPolicy Bypass -File scripts\setup_schedule.ps1 -Status
+powershell -ExecutionPolicy Bypass -File scripts\setup_schedule.ps1 -Uninstall
+```
 
-仅说“学线性代数”时，助手应先了解课程材料、目标和起点。可以给教材名称与版次、目录照片、课件或考试范围，有一份能说明顺序的材料即可。没有教材也可以先用暂定路线，比例只针对这份计划。
+私有同步配置保存在 `<learning-data>/sync/sources.json`（通用模板见 [templates/sync-sources.example.json](templates/sync-sources.example.json)），绝不写入开源仓库。
 
-**从旧进度开始**　安装不会自行翻阅聊天。请明确指定以前的 Codex 对话标题、可访问的 ChatGPT 对话链接，或者把笔记、作业照片、历史简报上传到对话。也可以直接口述。先核对导入预览，再登记；历史导入与未来定时检查单独授权。无需上传到 GitHub。
+## 全主流大模型开箱即用接入
 
-> 我用的是学校课件，考试考前五章。前四章已学完，现在第五章。请对照我上传的目录和指定的 Codex 对话整理历史，先列出学过的、已验证的和待确认的内容，保留原来的错题。确认后建档。
+详见 [adapters/README.md](adapters/README.md)：
 
-[首次建档、历史导入和重复检查](references/onboarding.md)
+- **OpenAI Codex**：[adapters/codex.md](adapters/codex.md)
+- **Claude Code**：[adapters/CLAUDE.md](adapters/CLAUDE.md)
+- **Antigravity / Gemini CLI**：[adapters/GEMINI.md](adapters/GEMINI.md)
+- **Cursor / Windsurf**：[adapters/cursor-windsurf.md](adapters/cursor-windsurf.md)
+- **纯网页端（ChatGPT / DeepSeek / Gemini / Kimi / 豆包）**：[adapters/web-llms.md](adapters/web-llms.md)
 
-## 同步 ChatGPT 和 Codex
+## 常用 CLI 命令
 
-- **当场保存**　在 Codex 复习时说“第二章学完了，请登记学习进度并刷新仪表盘”。不必等到晚上。
-- **定时检查**　在支持本地定时任务的 Codex 里说“每天 22:30 只同步这条 ChatGPT 链接里以【学习小结】开头的新消息到我的数学项目”，或“每天 21:30 检查指定的 Codex 复习对话，允许识别我明确说学完了哪一章”。提供自己的对话链接或唯一标题。默认从绑定后开始，自动查重。
-- **漏记补查**　说“现在补查上次以来的学习记录”。没有标记时也可以直接告诉 Codex 学完了哪一章，按实际情况补录。
-- 安装不会自动监听所有聊天。定时任务需本人启用、宿主有调度和读取权限。读本地 Codex 对话无需浏览器。读取网页时需要该来源可用的授权连接，使用浏览器方式才需要相应扩展和登录状态。脚本只管理私有来源和检查位置，调度由宿主执行。[完整设置与排障](references/sync.md)
-
-## 命令行
-
-无需 Agent 也能直接运行。以下命令会用 [示例计划](templates/plan.json) 建立一个名为 algebra 的项目。正式使用前可将模板复制到仓库外，修改项目、阶段、前置和任务。
-
-~~~sh
+```sh
 python -B scripts/journey.py list
-python -B scripts/journey.py create templates/plan.json
-python -B scripts/journey.py log algebra practice vector --note "参考示范画了平行四边形"
-python -B scripts/journey.py next algebra
-python -B scripts/journey.py dashboard
-python -B scripts/journey.py brief algebra
-python -B scripts/journey.py report week
-python -B scripts/journey.py report months
-python -B scripts/journey.py export algebra mermaid
-~~~
+python -B scripts/journey.py auto-record --project algebra --node matrix --kind practice --note "独立写出 2x2 矩阵乘法，符号需复核" --error-category "符号/计算粗心" --error-symptom "行列下标乘加时正负号写反" --error-tip "按行点乘列后单独复查每一项符号"
+python -B scripts/journey.py error algebra list
+python -B scripts/journey.py error algebra status <error_id> resolved --note "独立复测两题全对"
+python -B scripts/journey.py dashboard --open
+python -B scripts/auto_sync.py --dry-run
+python -B scripts/import_clipboard.py --file summary.txt
+```
 
-[完整命令和数据约定](references/guide.md) 涵盖测验、验证、改目标、暂停、重规划、导出 JSON 与 Markdown、备份和恢复。
+更多命令细节见 [references/guide.md](references/guide.md) 与 [references/sync.md](references/sync.md)。
 
-## 进度怎么算
+## 数据安全与源码分离
 
-| 状态 | 进入条件 |
-| --- | --- |
-| 未开始 | 没有学习证据 |
-| 学习中 | 阅读或自评 |
-| 已练习 | 做过练习，或已有部分验证 |
-| 已掌握 | 前置全部通过，且两个不同题号的独立测评各达到 80 分 |
-| 需要复习 | 测评失误、明确标记薄弱点，或此前通过的前置失效 |
+数据目录解析优先级：`--data` > `LEARNING_JOURNEY_DATA` > `~/.learning-journey/data-dir.txt` > `~/learning-data`。脚本强制拒绝将数据目录放入源码仓库内部，`.gitignore` 采用严格白名单机制，避免误提交个人数据或私有对话链接。
 
-**学习进度**按明确学完的章节、课或知识点统计。**已验证掌握**按通过独立验证的知识点占比统计，尚无测评时显示待测。例如已学完四章、全程五章，学习进度为 80%，不自动增加任何测验成绩。更改路线会影响分母。评分和独立作答情况需要学习者或辅导者核实，程序根据记录执行判定。没有打卡要求。
+## 自动化测试
 
-## 数据与隐私
+```sh
+python -B -S -m unittest discover -s tests -v
+```
 
-代码与学习目录必须相互独立。按以下优先顺序选用数据目录。
+采用 [MIT License](LICENSE)。
 
-1. 命令行参数，如 `python -B scripts/journey.py --data ../my-study list`。
-2. 环境变量 `LEARNING_JOURNEY_DATA`。
-3. 用户主目录下 `.learning-journey/data-dir.txt` 中的一行绝对路径。
-4. 默认位置 `~/learning-data`。
+## 首次使用流程
 
-~~~text
-learning-journey/          可公开的技能
-  SKILL.md                 入口与工作流
-  agents/                  显示信息
-  scripts/                 命令行、事件存储和视图
-  assets/                  网页模板、内联 SVG、CSS 和 JavaScript
-  templates/               建项与复盘模板
-  examples/                虚构演示
-  references/              维护说明与示例截图
-  tests/                   标准库自动化测试
-
-learning-data/             私有数据，放在仓库外
-  sync/<alias>/            私有同步来源与检查位置
-  projects/<id>/           逐次追加的 JSON 事件
-  exports/                 Markdown、JSON 和 Mermaid 导出
-  dashboard.html           包含学习历史的单文件快照
-~~~
-
-每个事件在同目录写入临时文件后原子发布，更新只追加新编号。定期停止写入并备份整个数据目录。恢复时先运行 `validate`，再运行 `dashboard`。HTML 只读且包含全部项目记录，更新后需要重新生成。手机仅需传输该 HTML 并在支持 JavaScript 的浏览器中打开。分享单科进度时更适合用简报。
-
-仓库按文件白名单跟踪源码和演示材料。提交前仍要检查 `git diff --cached`，尤其不要把带有真实数据的仪表盘覆盖到网页模板，或把个人计划覆盖到示例。
-
-## 测试与许可
-
-~~~sh
-python -B -m unittest discover -s tests -v
-~~~
-
-测试在临时目录里运行，覆盖掌握判定、前置失效、原子写、去重、路线调整、跨月统计、离线仪表盘及端到端演示。采用 [MIT License](LICENSE)。
+- 本工具不会自动翻阅你的全部聊天，也不会擅自创建系统定时任务。
+- 首次使用请先告知学科 / 教材 / 学习范围，再按需启用可选的定时同步。
+- Windows 解压后双击根目录启动器即可，无需 Chrome 扩展。
+- 本地平台（Codex / Claude Code / Antigravity / Gemini / Cursor / Windsurf）按 `adapters/` 说明调用脚本；网页平台（ChatGPT / DeepSeek / Claude / Kimi / 豆包）复制学习小结后双击 `导入学习小结.bat` 一键入库。

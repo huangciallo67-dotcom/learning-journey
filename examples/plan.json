@@ -2,65 +2,172 @@
   "id": "intuition",
   "name": "线性代数核心直觉",
   "goal": "从向量与面积理解线性变换，独立解释可逆条件。",
+  "chapters": [
+    {
+      "id": "ch-vec",
+      "title": "向量基础",
+      "summary": "理解向量合成与不同基底下的坐标表达"
+    },
+    {
+      "id": "ch-map",
+      "title": "线性映射",
+      "summary": "将矩阵看作空间变换并理解有向面积缩放"
+    },
+    {
+      "id": "ch-app",
+      "title": "综合应用",
+      "summary": "串联行列式与可逆条件的几何本质"
+    }
+  ],
   "nodes": [
     {
       "id": "vec",
       "stage": "向量基础",
       "module": "坐标",
       "title": "向量加法",
+      "summary": "首尾相接与平行四边形法则的坐标对应关系。",
       "requires": [],
-      "task": "画出两次位移的合向量。"
+      "task": "画出两次位移的合向量。",
+      "content_outline": {
+        "definitions": ["二维平面向量既表示位移箭头，也对应有序实数对 (x, y)^T。"],
+        "theorems": ["向量加法满足交换律、结合律及数乘分配律。"],
+        "steps": ["按分量分别相加，再在坐标系中用首尾相接法验算几何终点。"],
+        "exam_types": ["坐标线性组合计算", "几何位移合成作图"],
+        "formulas": [
+          {
+            "name": "向量线性组合",
+            "latex": "c_1 \\begin{pmatrix} x_1 \\\\ y_1 \\end{pmatrix} + c_2 \\begin{pmatrix} x_2 \\\\ y_2 \\end{pmatrix} = \\begin{pmatrix} c_1 x_1 + c_2 x_2 \\\\ c_1 y_1 + c_2 y_2 \\end{pmatrix}",
+            "readable": "c1、c2 为标量系数，对应分量逐项相加",
+            "usage": "任意维向量空间通用，注意同维向量才能相加"
+          }
+        ]
+      }
     },
     {
       "id": "basis",
       "stage": "向量基础",
       "module": "坐标",
       "title": "基与坐标",
+      "summary": "同一向量在不同线性无关基下的线性组合系数。",
       "requires": [
         "vec"
       ],
-      "task": "用两组基表示同一个向量。"
+      "task": "用两组基表示同一个向量。",
+      "content_outline": {
+        "definitions": ["一组线性无关且能张成整个空间的向量构成基，展开系数即该基下的坐标。"],
+        "theorems": ["选定基后，空间中每个向量的坐标表示唯一。"],
+        "steps": ["写出过渡矩阵 P（列为新基在旧基下的坐标），代入 x = P x' 求解。"],
+        "exam_types": ["基变换坐标互求", "线性无关基底判定"],
+        "formulas": [
+          {
+            "name": "坐标变换公式",
+            "latex": "\\mathbf{x} = P \\mathbf{x}' \\iff \\mathbf{x}' = P^{-1}\\mathbf{x}",
+            "readable": "P 的各列是新基在标准基下的坐标，x 为标准坐标，x' 为新基坐标",
+            "usage": "极易把 P 与 P^{-1} 方向写反，建议拿新基第一个向量代入验算"
+          }
+        ]
+      }
     },
     {
       "id": "map",
       "stage": "线性映射",
       "module": "矩阵",
       "title": "矩阵与变换",
+      "summary": "矩阵每一列对应标准基向量经变换后的落点。",
       "requires": [
         "basis"
       ],
-      "task": "用两个基向量的像写出矩阵。"
+      "task": "用两个基向量的像写出矩阵。",
+      "content_outline": {
+        "definitions": ["满足 T(u+v)=T(u)+T(v) 且 T(cu)=cT(u) 的映射称为线性变换。"],
+        "theorems": ["矩阵乘法对应线性变换的复合，右边的变换先作用。"],
+        "steps": ["追踪标准基向量 e1、e2 的像，将其按列排成变换矩阵 A。"],
+        "exam_types": ["几何旋转/剪切矩阵构造", "复合变换矩阵乘积顺序"],
+        "formulas": [
+          {
+            "name": "二维线性变换矩阵",
+            "latex": "A\\mathbf{x} = \\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}\\begin{pmatrix} x \\\\ y \\end{pmatrix} = x\\begin{pmatrix} a \\\\ c \\end{pmatrix} + y\\begin{pmatrix} b \\\\ d \\end{pmatrix}",
+            "readable": "矩阵 A 的两列分别是标准基向量变换后的像",
+            "usage": "把矩阵乘向量看作列的线性组合，避免行列混淆"
+          }
+        ]
+      }
     },
     {
       "id": "area",
       "stage": "线性映射",
       "module": "几何",
       "title": "有向面积",
+      "summary": "二维向量张成平行四边形的面积缩放与定向符号。",
       "requires": [
         "basis"
       ],
-      "task": "交换两条边，解释符号如何变化。"
+      "task": "交换两条边，解释符号如何变化。",
+      "content_outline": {
+        "definitions": ["有向面积用正负号记录平面定向是否翻转，数值为平行四边形面积。"],
+        "theorems": ["交换两条边向量顺序，有向面积取相反数。"],
+        "steps": ["先确定边向量排列顺序，再用主对角线积减副对角线积并核对定向符号。"],
+        "exam_types": ["二阶行列式几何意义", "行/列交换符号辨别"],
+        "formulas": [
+          {
+            "name": "二阶有向面积（二阶行列式）",
+            "latex": "\\begin{vmatrix} a & b \\\\ c & d \\end{vmatrix} = ad - bc",
+            "readable": "绝对值为两列向量张成的平行四边形面积，符号反映定向",
+            "usage": "交换两列或两行时必须乘以 (-1)"
+          }
+        ]
+      }
     },
     {
       "id": "det",
       "stage": "综合应用",
       "module": "行列式",
       "title": "行列式",
+      "summary": "线性变换对空间体积缩放倍率与定向翻转的度量。",
       "requires": [
         "map",
         "area"
       ],
-      "task": "比较面积缩放与行列式。"
+      "task": "比较面积缩放与行列式。",
+      "content_outline": {
+        "definitions": ["n 阶方阵的行列式度量该线性变换对 n 维体积的有向缩放因子。"],
+        "theorems": ["复合变换的缩放倍率相乘：det(AB) = det(A)det(B)。"],
+        "steps": ["通过初等行变换化为上三角，记录行交换变号与行倍乘因子后求对角线乘积。"],
+        "exam_types": ["复合矩阵行列式计算", "初等变换对行列式值的影响"],
+        "formulas": [
+          {
+            "name": "乘积行列式定理",
+            "latex": "\\det(AB) = \\det(A)\\det(B)",
+            "readable": "A、B 均为同阶方阵",
+            "usage": "仅适用于同阶方阵，不满足 det(A+B)=det(A)+det(B)"
+          }
+        ]
+      }
     },
     {
       "id": "inverse",
       "stage": "综合应用",
       "module": "逆矩阵",
       "title": "可逆条件",
+      "summary": "行列式非零、满秩与映射可还原的等价关系。",
       "requires": [
         "det"
       ],
-      "task": "说明面积变为零时为何不能还原。"
+      "task": "说明面积变为零时为何不能还原。",
+      "content_outline": {
+        "definitions": ["若存在 B 使 AB = BA = E，则称方阵 A 可逆，记 B = A^{-1}。"],
+        "theorems": ["方阵 A 可逆 ⇔ det(A) ≠ 0 ⇔ r(A) = n ⇔ Ax = 0 只有零解。"],
+        "steps": ["先判 det(A) ≠ 0，再选择伴随矩阵法或初等行变换 (A|E)→(E|A^{-1}) 求解。"],
+        "exam_types": ["方阵可逆性等价证明", "求逆矩阵与解矩阵方程"],
+        "formulas": [
+          {
+            "name": "伴随矩阵求逆公式",
+            "latex": "A^{-1} = \\frac{1}{|A|} A^* \\quad (|A| \\neq 0)",
+            "readable": "|A| 为 A 的行列式，A^* 为伴随矩阵",
+            "usage": "仅当 |A| ≠ 0 时成立，注意 A^* 是代数余子式矩阵的转置"
+          }
+        ]
+      }
     }
   ]
 }

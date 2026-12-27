@@ -275,6 +275,313 @@ class Journey(unittest.TestCase):
         self.assertEqual(p["learning"]["percent"], 50)
         self.assertTrue((demo / "dashboard.html").is_file())
 
+    def test_three_level_hierarchy_and_chapter_rollup(self):
+        rich_plan = {
+            "id": "linalg",
+            "name": "线性代数进阶",
+            "goal": "掌握行列式与方程组计算",
+            "chapters": [
+                {"id": "ch1", "title": "第一章 行列式", "summary": "定义、性质与展开"},
+                {"id": "ch2", "title": "第二章 方程组", "summary": "秩与通解"},
+            ],
+            "nodes": [
+                {"id": "det1", "stage": "第一章 行列式", "module": "基础", "title": "二三阶行列式与逆序数",
+                 "summary": "逆序数与对角线法则", "requires": [], "task": "手算逆序数与三阶行列式。"},
+                {"id": "det2", "stage": "第一章 行列式", "module": "化简", "title": "行列式性质与按行展开",
+                 "summary": "性质化上三角与代数余子式展开", "requires": ["det1"], "task": "用性质化简四阶行列式。"},
+                {"id": "sys1", "stage": "第二章 方程组", "module": "解结构", "title": "基础解系与通解",
+                 "summary": "自由变量与齐次基础解系", "requires": ["det2"], "task": "写出基础解系。"},
+            ],
+        }
+        append(self.root, "linalg", "create", "建三层计划", day="2026-12-20", plan=rich_plan)
+        p = append(self.root, "linalg", "progress", "学完第一章", day="2026-12-21",
+                   by="stage", unit="章", completed=1, current="第二章 方程组")
+        ch1, ch2 = p["chapters"]
+        self.assertEqual((ch1["study_percent"], ch1["mastery_percent"], ch1["pseudo_mastery"]), (100, 0, True))
+        self.assertEqual(ch1["unassessed_count"], 2)
+        self.assertEqual(ch2["study_percent"], 0)
+        self.assertEqual(p["nodes"][0]["study_status"], "completed")
+        self.assertEqual(p["nodes"][0]["mastery_status"], "unassessed")
+        self.assertEqual(p["nodes"][2]["study_status"], "in_progress")
+        self.assertIsNotNone(p["nodes"][0]["next_review"])
+
+        # Independent mastery on det1 updates chapter rollup without inflating det2
+        append(self.root, "linalg", "quiz", "独立1", day="2026-12-22", node="det1", score=90, task_id="d1a")
+        p = append(self.root, "linalg", "verify", "独立2", day="2026-12-23", node="det1", score=95, task_id="d1b")
+        self.assertEqual(p["chapters"][0]["mastery_percent"], 50)
+        self.assertEqual(p["nodes"][0]["mastery_status"], "mastered")
+        self.assertEqual(p["nodes"][1]["mastery_status"], "unassessed")
+
+    def test_error_pattern_frequency_and_desensitization_flow(self):
+        # Record same pitfall twice -> repeat_count increments to 2
+        self.cli("error", "add", self.pid, "vector", "--date", "2025-01-01", "--category", "参数/边界分类遗漏",
+                 "--symptom", "参数特殊值未单独讨论", "--tip", "先找使主元为零的参数临界值",
+                 "--platform", "codex", "--capture-mode", "auto_agent")
+        self.cli("error", "add", self.pid, "vector", "--date", "2025-01-01", "--category", "参数/边界分类遗漏",
+                 "--symptom", "参数特殊值未单独讨论", "--tip", "先找使主元为零的参数临界值",
+                 "--platform", "chatgpt", "--capture-mode", "nightly_sync")
+        # Also verify custom category extension works
+        self.cli("error", "add", self.pid, "matrix", "--date", "2025-01-01", "--category", "手写排版易串行",
+                 "--symptom", "矩阵元素对齐混乱导致抄错数", "--tip", "每列留足空格对齐")
+        p = load(self.root, self.pid)
+        ep = next(e for e in p["error_patterns"] if e["node"] == "vector")
+        self.assertEqual((ep["repeat_count"], ep["status"]), (2, "active"))
+        self.assertEqual(p["nodes"][0]["mastery_status"], "weak")
+        self.assertTrue(any(e["category"] == "手写排版易串行" for e in p["error_patterns"]))
+
+        # Pass 1st independent quiz -> auto advances active -> improving
+        self.assess("t1", "vector", score=88, day="2025-01-01")
+        p = load(self.root, self.pid)
+        ep = next(e for e in p["error_patterns"] if e["node"] == "vector")
+        self.assertEqual(ep["status"], "improving")
+
+        # Pass 2nd distinct verify -> mastered & auto advances improving -> resolved
+        self.add("verify", "vector", task_id="t2", score=94, day="2025-01-02")
+        p = load(self.root, self.pid)
+        ep = next(e for e in p["error_patterns"] if e["node"] == "vector")
+        self.assertEqual(ep["status"], "resolved")
+        self.assertEqual(p["resolved_errors_count"], 1)
+
+        # Explicit error status CLI update on custom error
+        mat_ep = next(e for e in p["error_patterns"] if e["node"] == "matrix")
+        self.cli("error", "status", self.pid, mat_ep["id"], "resolved", "--note", "连续三题书写清晰无抄错")
+        p2 = load(self.root, self.pid)
+        self.assertEqual(next(e for e in p2["error_patterns"] if e["id"] == mat_ep["id"])["status"], "resolved")
+
+    def test_smart_dual_mode_extractor_and_fingerprint_dedup(self):
+        import extractor
+        import import_clipboard
+
+        projs = projects(self.root)
+        # 1. Marked summary mode
+        marked_text = (
+            "【学习小结】日期 2025-01-03\n"
+            "项目：algebra\n"
+            "知识点：向量加法\n"
+            "活动与独立程度：闭卷独立测验，得分 72 分，题号 v-quiz-1\n"
+            "错因类别：符号/计算粗心\n"
+            "错因：坐标分量相加时漏掉负号\n"
+            "避坑口诀：先圈出每个负号再逐维相加\n"
+        )
+        rec = extractor.extract_record(marked_text, projs, mode="marked", platform="chatgpt")
+        self.assertIsNotNone(rec)
+        self.assertEqual((rec["kind"], rec["node_id"], rec["fields"]["score"]), ("quiz", "vector", 72.0))
+        self.assertEqual(rec["fields"]["errors"][0]["category"], "符号/计算粗心")
+
+        # 2. Unmarked natural dialogue mode (no magic prefix required!)
+        natural_text = "今天复习线性代数核心直觉的矩阵乘法，做习题练习时发现参数特殊值漏讨论，步骤跳步导致格式不规范。"
+        rec2 = extractor.extract_record(natural_text, projs, mode="smart", platform="deepseek")
+        self.assertIsNotNone(rec2)
+        self.assertEqual((rec2["project_id"], rec2["node_id"]), (self.pid, "matrix"))
+        self.assertGreaterEqual(rec2["errors_count"], 1)
+
+        # 3. Dev noise & casual chat MUST be rejected (0 false positives)
+        self.assertIsNone(extractor.extract_record("今天天气不错，中午吃什么？", projs, mode="smart"))
+        dev_noise = (
+            "请查看 D:\\repo\\test_app.py 的 git diff，刚才跑 unittest 回归测试 148 项通过，"
+            "线性代数矩阵乘法模块在 MCP server 沙盒里没有报错。"
+        )
+        self.assertIsNone(extractor.extract_record(dev_noise, projs, mode="smart"))
+
+        # 4. auto-record CLI + fingerprint deduplication
+        out1 = self.cli("auto-record", "--text", natural_text, "--platform", "antigravity")
+        self.assertIn("已自动存档", out1)
+        out2 = self.cli("auto-record", "--text", natural_text, "--platform", "antigravity")
+        self.assertIn("已跳过重复存档", out2)
+        self.assertEqual(len(stream(self.root, self.pid)), 2)
+
+        # 5. Clipboard importer deduplicates the same content too
+        res_dup = import_clipboard.import_text(self.root, natural_text, platform="clipboard")
+        self.assertEqual(res_dup["status"], "duplicate")
+        res_new = import_clipboard.import_text(self.root, marked_text, platform="chatgpt")
+        self.assertEqual(res_new["status"], "ok")
+        self.assertEqual(len(stream(self.root, self.pid)), 3)
+
+    def test_auto_sync_incremental_and_failure_preserves_cursor(self):
+        import auto_sync
+
+        inbox = self.root / "sync" / "inbox"
+        inbox.mkdir(parents=True, exist_ok=True)
+        web_json = inbox / "chatgpt.json"
+        web_json.write_text(
+            encode(
+                [
+                    {"id": "m1", "timestamp": "2025-01-01T20:00:00", "role": "user", "text": "旧消息不应重复导入"},
+                    {
+                        "id": "m2",
+                        "timestamp": "2025-01-02T21:00:00",
+                        "role": "assistant",
+                        "text": "今天复习线性代数核心直觉的向量加法，已学完并完成习题练习，符号粗心需要多核对正负号。",
+                    },
+                ]
+            ),
+            encoding="utf-8",
+        )
+        cfg = {
+            "version": 1,
+            "sources": [
+                {
+                    "name": "web-ok",
+                    "type": "web",
+                    "enabled": True,
+                    "platform": "chatgpt",
+                    "project": self.pid,
+                    "mode": "smart",
+                    "bridge_type": "inbox_file",
+                    "inbox_file": str(web_json),
+                    "after": "m1",
+                },
+                {
+                    "name": "web-fail",
+                    "type": "web",
+                    "enabled": True,
+                    "platform": "gemini",
+                    "project": self.pid,
+                    "mode": "smart",
+                    "bridge_type": "command",
+                    "command": [sys.executable, "-c", "import sys; sys.exit(2)"],
+                    "after": "keep-me",
+                },
+            ],
+        }
+        atomic(self.root / "sync" / "sources.json", encode(cfg), replace=True)
+
+        res1 = auto_sync.run_sync(self.root)
+        self.assertEqual(res1["status"], "partial")
+        self.assertEqual(res1["added"], 1)
+        # web-ok cursor advanced to m2; web-fail preserved empty/old cursor
+        ok_ckpt = read(self.root / "sync" / "checkpoints" / "web-ok.json")
+        self.assertEqual(ok_ckpt["cursor"], "m2")
+        self.assertFalse((self.root / "sync" / "checkpoints" / "web-fail.json").exists())
+
+        # Re-running sync adds 0 duplicates
+        res2 = auto_sync.run_sync(self.root)
+        self.assertEqual(res2["added"], 0)
+
+    def test_v1_legacy_data_lossless_migration(self):
+        # Simulate pure v1 events on disk with zero v2 keys
+        legacy_dir = self.root / "projects" / "legacy"
+        legacy_dir.mkdir(parents=True, exist_ok=True)
+        e1 = {
+            "version": 1, "seq": 1, "date": "2025-01-01", "kind": "create",
+            "note": "v1 建项", "recorded": "2025-01-01T10:00:00+08:00",
+            "plan": {
+                "id": "legacy", "name": "旧版线性代数", "goal": "期末复习",
+                "nodes": [
+                    {"id": "n1", "stage": "第一章", "module": "基础", "title": "行列式", "requires": [], "task": "算二阶"},
+                    {"id": "n2", "stage": "第二章", "module": "易错", "title": "参数讨论", "requires": ["n1"], "task": "分情况"},
+                ],
+            },
+        }
+        e2 = {
+            "version": 1, "seq": 2, "date": "2025-01-02", "kind": "review", "node": "n2",
+            "note": "参数特殊值漏讨论，证明格式不规范", "recorded": "2025-01-02T11:00:00+08:00",
+        }
+        f1, f2 = legacy_dir / "00000001.json", legacy_dir / "00000002.json"
+        atomic(f1, encode(e1))
+        atomic(f2, encode(e2))
+        b1, b2 = f1.read_bytes(), f2.read_bytes()
+
+        p = load(self.root, "legacy")
+        self.assertEqual(len(p["chapters"]), 2)
+        self.assertEqual(p["nodes"][0]["mastery_status"], "unassessed")
+        self.assertEqual(p["nodes"][1]["mastery_status"], "weak")
+        # Legacy review auto-synthesizes inferred error pattern when no explicit errors exist
+        self.assertEqual(len(p["error_patterns"]), 1)
+        self.assertTrue(p["error_patterns"][0]["inferred"])
+        # Original v1 files remain byte-for-byte identical
+        self.assertEqual((f1.read_bytes(), f2.read_bytes()), (b1, b2))
+
+    def test_v2_svg_dashboard_report_and_security(self):
+        self.cli("error", "add", self.pid, "vector", "--category", "符号/计算粗心",
+                 "--symptom", "负号漏写", "--tip", "逐项复查正负号")
+        p = load(self.root, self.pid)
+        file = dashboard(self.root, [p])
+        page = file.read_text(encoding="utf-8")
+        for token in (
+            '<!doctype html><!-- learning-journey -->',
+            "default-src 'none'",
+            'id="graph"',
+            'id="diagnostics"',
+            'id="error-bar-wrap"',
+            'id="error-donut-wrap"',
+            'id="rhythm-wrap"',
+            'id="chapter-chart-wrap"',
+            'id="chapter-tree"',
+            'id="top3-list"',
+            'id="sync-pill"',
+        ):
+            self.assertIn(token, page)
+        self.assertNotIn("fetch(", page)
+        self.assertNotIn("<script src", page)
+        self.assertNotIn("https://cdn", page)
+        payload = json.loads(page.split('id="data">')[1].split("</script>")[0])
+        self.assertEqual(payload["version"], 2)
+        an = payload["projects"][0]["analytics"]
+        self.assertEqual(len(an["activity_30d"]), 30)
+        self.assertEqual(set(an["periods"]), {"week", "month", "all"})
+        self.assertEqual(len(an["error_distribution"]), 1)
+
+    def test_content_outline_formulas_and_mistake_anatomy(self):
+        import extractor
+
+        # 1. Auto-capture LaTeX formulas ($...$, $$...$$, \(...\), \[...\]) & reject currency
+        sample = (
+            "今天复习线性代数核心直觉的向量加法，做了练习。"
+            "特征方程：$$\\det(\\lambda E - A) = 0$$ 其中 λ 为特征值，仅适用于 n 阶方阵。"
+            "伴随公式：$A A^* = |A| E$，还有 \\(x_j = \\frac{D_j}{D}\\) 与 \\[|kA| = k^n |A|\\]。"
+            "注意不要把 $100 美元或重复的 $A A^* = |A| E$ 当成新公式。"
+        )
+        captured = extractor.extract_formulas_from_text(sample)
+        latexes = [f["latex"] for f in captured]
+        self.assertIn(r"\det(\lambda E - A) = 0", latexes)
+        self.assertIn(r"A A^* = |A| E", latexes)
+        self.assertIn(r"x_j = \frac{D_j}{D}", latexes)
+        self.assertIn(r"|kA| = k^n |A|", latexes)
+        self.assertEqual(len(latexes), len(set(latexes)))  # deduplicated
+        self.assertFalse(any("100" in x for x in latexes))
+
+        # 2. auto-record merges auto-captured formulas into node.content_outline.formulas
+        out = self.cli("auto-record", "--text", sample, "--platform", "chatgpt")
+        self.assertIn("已自动存档", out)
+        p = load(self.root, self.pid)
+        vec_formulas = p["nodes"][0]["content_outline"]["formulas"]
+        self.assertGreaterEqual(len(vec_formulas), 4)
+
+        # 3. Mistake Anatomy fields round-trip & enrich via error_update without inflating repeat_count
+        self.cli(
+            "error", "add", self.pid, "vector", "--category", "符号/计算粗心",
+            "--symptom", "交换两行漏写负号", "--tip", "交换前先写 (-1)",
+            "--trigger-case", "四阶行列式三角化简",
+            "--wrong-example", "r1 <-> r2 后直接照抄原符号",
+            "--correct-approach", "先补写负号再做行交换",
+            "--formula-latex", r"\begin{vmatrix} c & d \\ a & b \end{vmatrix} = -\begin{vmatrix} a & b \\ c & d \end{vmatrix}",
+        )
+        p1 = load(self.root, self.pid)
+        ep = next(e for e in p1["error_patterns"] if e["symptom"] == "交换两行漏写负号")
+        self.assertEqual((ep["repeat_count"], ep["trigger_case"]), (1, "四阶行列式三角化简"))
+        self.assertIn("r1 <-> r2", ep["wrong_example"])
+
+        # Enrich via error_update keeps repeat_count == 1
+        self.cli(
+            "error", "status", self.pid, ep["id"], "active", "--note", "补充完整判断标准",
+            "--correct-approach", "每次行交换都在最左端补 (-1) 并于行尾标 r_i <-> r_j",
+        )
+        p2 = load(self.root, self.pid)
+        ep2 = next(e for e in p2["error_patterns"] if e["id"] == ep["id"])
+        self.assertEqual(ep2["repeat_count"], 1)
+        self.assertIn("r_i <-> r_j", ep2["correct_approach"])
+
+        # 4. Offline dashboard contains native offline math renderer & zero external MathJax/KaTeX CDN
+        page = dashboard(self.root, [p2]).read_text(encoding="utf-8")
+        for token in (
+            "parseMath", "renderFormulaCard", "renderRichText", "m-xarrow",
+            "复制 LaTeX", "anatomy-grid", "err-tip-visible", "定位到知识树", "report-footnote",
+        ):
+            self.assertIn(token, page)
+        for forbidden in ("mathjax", "katex", "cdn.jsdelivr", "cdnjs.cloudflare"):
+            self.assertNotIn(forbidden, page.lower())
+
 
 if __name__ == "__main__":
     unittest.main()

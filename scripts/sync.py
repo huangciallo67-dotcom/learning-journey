@@ -3,8 +3,12 @@ import argparse
 import re
 from pathlib import Path
 
+from auto_sync import record_sync_status
 from ledger import atomic, check, encode, ident, load, projects, read
 from views import dashboard
+
+SOURCES = ("chatgpt", "codex", "gemini", "deepseek", "claude", "antigravity", "cursor", "kimi", "doubao", "local")
+MODES = ("marked", "explicit", "smart")
 
 
 def register(sub):
@@ -15,10 +19,10 @@ def register(sub):
         p.add_argument("link", help="本地来源别名，例如 math-web")
         if action == "bind":
             p.add_argument("--project", required=True)
-            p.add_argument("--source", choices=("chatgpt", "codex"), required=True)
+            p.add_argument("--source", choices=SOURCES, required=True)
             p.add_argument("--thread", required=True, help="授权的对话 ID，不含 URL")
             p.add_argument("--time", required=True, help="当地时间 HH:MM")
-            p.add_argument("--mode", choices=("marked", "explicit"), default="marked")
+            p.add_argument("--mode", choices=MODES, default="marked")
         if action != "status":
             p.add_argument("--after", required=True, help="已检查的最后一条消息 ID")
         if action == "advance":
@@ -43,7 +47,7 @@ def binding(root, link):
     ident(cfg.get("project"))
     token(cfg.get("thread"))
     token(cfg.get("after"))
-    check(cfg.get("source") in ("codex", "chatgpt") and cfg.get("mode") in ("marked", "explicit"),
+    check(cfg.get("source") in SOURCES and cfg.get("mode") in MODES,
           "来源类型或模式异常")
     for seq, file in enumerate(sorted(folder.glob("step-*.json")), 1):
         step = read(file)
@@ -81,6 +85,15 @@ def run(root: Path, args: argparse.Namespace):
                 if cfg["after"] != after:
                     step = {"previous": cfg["after"], "after": after}
                     atomic(folder / f"step-{cfg['seq']+1:08}.json", encode(step))
+                    record_sync_status(
+                        root,
+                        mode="nightly_sync",
+                        platform=cfg["source"],
+                        status="ok",
+                        added=0,
+                        skipped=0,
+                        message=f"已推进来源 {link} 游标",
+                    )
             finally:
                 lock.rmdir()
     print(encode(binding(root, link)))
