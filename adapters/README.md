@@ -14,12 +14,14 @@
 
 ## 三层无感自动存档如何协同
 
-1. **第一层（本地 Agent 学完即存）**：在 Codex / Claude Code / Antigravity / Cursor 中学习时，每讲完一节、做完练习或批改出薄弱点，Agent 自动在回复末尾静默执行 `journey.py auto-record`，直接落盘、提取错因并重建 `dashboard.html`，最后只附一行极简确认。
+1. **第一层（本地 Agent 学完即存）**：在 Codex / Claude Code / Antigravity / Cursor 中学习时，每次确认学完一节、做完练习或批改出薄弱点，Agent 自动在回复末尾静默执行 `journey.py auto-record`，直接落盘、提取错因并重建 `dashboard.html`，最后只附一行极简确认。
 2. **第二层（每晚定时增量收割）**：通过 Windows 计划任务运行 `scripts/auto_sync.py`，按上次游标（checkpoint）增量扫描本地笔记/日志与已配置的网页桥接来源，支持「有口令 `【学习小结】` + 无口令自然对话」智能双模式提取，按内容指纹严格去重。
 3. **第三层（跨端剪贴板兜底）**：在手机或未装桥接的网页端学完后，直接复制对话片段或小结，回到电脑双击 `导入学习小结.bat` 即可秒级入库并打开最新仪表盘。
+
+平台规则需要在当前学习会话中加载，并具备执行本地命令的权限。用户要求暂停或不保存时停止写入。只讲解或阅读用 `read`，明确学完才使用 `finish`。没有独立测验、题号或成绩不得直接增加掌握次数。带标记的来源以整条消息开头为准，详见 [同步说明](../references/sync.md)。
 
 ## 通用前置（所有本地平台只需一次）
 
 1. 确认已安装 Python 3.12。
-2. 将私有数据目录路径写入 `~/.learning-journey/data-dir.txt`（单行绝对路径，例如 `D:\学习\learning-data`，严禁放在 `learning-journey` 仓库内部）。
+2. 将私有数据目录路径写入 `~/.learning-journey/data-dir.txt`（单行绝对路径，例如 `C:\Users\你的用户名\learning-data`，严禁放在 `learning-journey` 仓库内部）。
 3. 复制对应平台的规则模板，把 `<SKILL_DIR>` 替换为你的 `learning-journey` 本地绝对路径即可生效。
