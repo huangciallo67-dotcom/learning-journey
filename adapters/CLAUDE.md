@@ -12,14 +12,14 @@
 
 只要本轮对话发生以下任一情况，**必须**在给出教学/批改回复前静默运行本地 CLI 落盘并刷新 `dashboard.html`，不得等用户主动说“帮我记一下”：
 
-1. 讲完或确认学完某个章节 / 具体知识点；
+1. 用户确认学完某个章节或知识点。只讲解时记 read，未作答不记练习。
 2. 用户提交练习、手写推导或独立测验；
 3. 批改发现错误、跳步、边界遗漏、概念混淆或“看懂不会独立写”等易错点；
 4. 针对已有易错点完成变式复测，需更新 `active → improving → resolved`。
 
 ### 执行命令
 
-先用 `python -B "<SKILL_DIR>/scripts/journey.py" list` 识别项目与节点 ID，随后执行：
+先用 `python -B "<SKILL_DIR>/scripts/journey.py" list` 查看项目，再用 `show 项目ID` 核对节点 ID，随后执行：
 
 ```bash
 python -B "<SKILL_DIR>/scripts/journey.py" auto-record \
