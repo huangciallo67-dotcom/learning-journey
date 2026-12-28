@@ -98,3 +98,5 @@ python -B scripts/auto_sync.py --status
 `projects/<项目ID>/` 保存连续编号的原始事件。写入使用临时文件和原子替换，历史按新编号追加。`sync/` 是私人配置和同步位置，`exports/` 保存导出，`dashboard.html` 可以重建。定期在停止写入后备份整个数据目录。恢复到空目录，先运行 `validate`，通过后再运行 `dashboard`。请勿把个人快照、对话、凭据或备份提交到仓库。
 
 [MIT 许可证](LICENSE)
+
+> v2.1.0 · Supports English study content & LaTeX; UI is currently in Chinese (EN UI coming next). 新用户不默认自动建定时任务，需手动启用。
