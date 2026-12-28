@@ -5,8 +5,8 @@ import sys
 from datetime import date, datetime
 from pathlib import Path
 
-from auto_sync import record_sync_status
-from extractor import extract_record, is_duplicate, remember_fingerprint
+from auto_sync import acknowledge_markdown_sources, record_sync_status
+from extractor import content_fingerprint, extract_record, is_duplicate, remember_fingerprint
 from ledger import (
     ACTIONS,
     ADMIN,
@@ -163,11 +163,19 @@ def summary(p):
     c = p["learning"]
     if c["provisional"]:
         print("暂定路线 · 比例仅针对当前计划")
-    err_hint = f" · 活跃易错点 {p['active_errors_count']} 条" if p.get("active_errors_count") else ""
+    mastery = f"{p['percent']}%" if p["assessed"] else "待测"
+    err_hint = f" · 待复习易错点 {p['active_errors_count']} 条" if p.get("active_errors_count") else ""
     print(
         f"{p['id']} · {p['name']} · {p['stage']} · 已学完 {c['done']}/{c['total']}{c['unit']}（{c['percent']}%）"
-        f" · 已验证掌握 {p['done']}/{p['total']}（{p['percent']}%）{err_hint} · {len(p['history'])} 条记录\n下一步：{p['next']}"
+        f" · 已验证掌握 {p['done']}/{p['total']}（{mastery}）{err_hint} · {len(p['history'])} 条记录\n下一步：{p['next']}"
     )
+
+
+def _refresh(root):
+    try:
+        return dashboard(root, projects(root))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"记录已保存，仪表盘未更新。请修复后仅运行 dashboard，勿重复记账。原因：{exc}") from exc
 
 
 def _handle_auto_record(root, a):
@@ -218,7 +226,9 @@ def _handle_auto_record(root, a):
         if a.task_id:
             fields["task_id"] = a.task_id
         source_id = a.source_id
-        fp_text = f"{pid}|{kind}|{a.node or ''}|{note}|{a.error_symptom or ''}"
+        # Identical lesson notes may be different attempts on different days or tasks.
+        fp_text = f"{pid}|{day}|{kind}|{a.node or ''}|{a.task_id or ''}|{note}|{a.error_symptom or ''}"
+        source_id = source_id or "fp:" + content_fingerprint(pid, fp_text)
 
     if a.error_symptom:
         err_node = fields.get("node") or a.node
@@ -248,12 +258,19 @@ def _handle_auto_record(root, a):
         )
 
     proj = load(root, pid)
-    if is_duplicate(root, proj, fp_text, external_id=a.source_id):
+    if is_duplicate(root, proj, fp_text, external_id=a.source_id, source_id=source_id):
+        if not a.no_dashboard:
+            _refresh(root)
         print(f"✓ 已跳过重复存档：{proj['name']}（内容指纹已存在）")
         return
 
     updated = append(root, pid, kind, note, day=day, source_id=source_id, **fields)
     remember_fingerprint(root, pid, fp_text, external_id=a.source_id, seq=len(updated["history"]))
+    if a.capture_mode == "auto_agent":
+        try:
+            acknowledge_markdown_sources(root, pid, note=note, node_id=fields.get("node"))
+        except (OSError, ValueError) as exc:
+            print(f"记录已保存，笔记同步位置未更新，请检查：{exc}", file=sys.stderr)
     errs_added = len(fields.get("errors", [])) + (1 if kind == "error" and "errors" not in fields else 0)
 
     node_id = fields.get("node")
@@ -272,7 +289,7 @@ def _handle_auto_record(root, a):
         message=f"自动存档：{label}{err_note}",
     )
     if not a.no_dashboard:
-        dashboard(root, projects(root))
+        _refresh(root)
     print(f"✓ 已自动存档：{label}{err_note}")
 
 
@@ -427,6 +444,9 @@ def main(argv=None):
             output(root, a.id, "md", markdown(p))
         else:
             output(root, a.id, "mmd", mermaid(p))
+
+    if cmd in ("create", "replan", "log") or (cmd == "error" and a.error_action != "list"):
+        _refresh(root)
 
 
 if __name__ == "__main__":
