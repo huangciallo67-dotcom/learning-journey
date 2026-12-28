@@ -24,7 +24,7 @@ const STUDY_STYLE = {
 const ERR_STATUS_STYLE = {
   active: ["活跃易错", "pill-coral"],
   improving: ["改善中", "pill-amber"],
-  resolved: ["已复测脱敏", "pill-green"]
+  resolved: ["已解决", "pill-green"]
 };
 
 const el = (tag, text, cls) => {
@@ -79,6 +79,12 @@ function daysBetween(dateStr, todayStr) {
   return Math.max(0, Math.round((b - a) / 86400000));
 }
 
+function summaryRequest(project, nodeId) {
+  const topic = nodeId ? "知识点：" + nodeId + "。" : "写明知识点。";
+  return "批改回复请以【学习小结】开头，分行写明日期和下列信息。\n项目：" + project + "\n" + topic +
+    "\n说明是否独立，列出作答摘要、评分依据和第一处错因。仅对实际测验填写题号与得分，没有证据的字段留空。最后写下一步。";
+}
+
 function buildErrorPrompt(projName, ep) {
   const wrongText = ep.wrong_example || "待下次练习补充具体错例";
   return [
@@ -95,7 +101,7 @@ function buildErrorPrompt(projName, ep) {
     "请按以下要求出题与批改：",
     "1. 针对上述具体题型与易错步骤设计 2～3 道由浅入深的变式题（专门埋入我容易栽跟头的边界/符号/参数陷阱）。",
     "2. 一次只出 1 道题，不要提前给答案或解析，等我独立作答后再逐行批改。",
-    "3. 批改时指出第一处错误原因、给出 0～100 评分及依据，并在最后附带【学习小结】及涉及的 LaTeX 公式方便自动归档。"
+    "3. " + summaryRequest(ep.project_id || projName, ep.node)
   ].filter(Boolean).join("\n");
 }
 
@@ -512,7 +518,8 @@ function buildTopicPrompt(proj, node) {
     `- 建议任务：${node.task}`,
     relatedErrs.length ? `- 重点防踩坑：${relatedErrs.map(e => `[${e.category}] ${e.symptom}`).join("；")}` : "",
     "",
-    "请用中文辅导：若我已学完该点请直接出一道独立测验题（不提前给答案）；若我还在学习中先讲核心直觉再出 1 道即时小练。批改后按【学习小结】格式输出本次得分、错因与下一步。"
+    "请用中文辅导。若我已学完该点，请出一道独立测验题，不提前给答案。若我还在学习中，先讲核心直觉再出一道小练习。",
+    summaryRequest(proj.id, node.id)
   ].filter(Boolean).join("\n");
 }
 
@@ -523,7 +530,7 @@ let top3Scope = "project";
 let diagScope = "project";
 let diagStatus = "all";
 let diagCategory = "all";
-let reportPeriod = "week";
+let reportPeriod = "recent";
 let treeFilter = "all";
 let openChapters = new Set();
 let histScope = "project";
@@ -533,99 +540,170 @@ const getNode = (proj, id) => proj.nodes.find(n => n.id === id);
 
 function renderSyncHeader() {
   const st = data.sync_status;
-  const dotEl = $("sync-dot");
-  if (st && st.timestamp) {
-    const shortTs = st.timestamp.replace("T", " ").slice(0, 16);
-    $("stamp").textContent = `${st.mode_label} · ${shortTs}`;
-    dotEl.className = "sync-dot" + (st.status === "ok" ? "" : " warn");
-    $("sync-meta").textContent = st.message ? `最近同步：${st.message}` : `快照日期：${data.today}`;
+  const meta = $("sync-meta");
+  const today = new Date();
+  const localDay = [today.getFullYear(), String(today.getMonth() + 1).padStart(2, "0"), String(today.getDate()).padStart(2, "0")].join("-");
+  const old = localDay > data.today;
+  const pending = (st?.waiting || 0) > 0;
+  const issue = st && !["ok", "waiting", "duplicate"].includes(st.status);
+  const flag = issue ? "同步异常" : old ? "旧快照" : pending ? "有来源待导入" : "离线快照";
+  $("stamp").textContent = flag + " · " + data.today;
+  $("sync-dot").className = "sync-dot" + (issue || pending ? " warn" : old || !st ? " idle" : "");
+  meta.replaceChildren();
+  if (st?.timestamp) {
+    meta.append(el("strong", st.mode_label + " · " + st.timestamp.replace("T", " ").slice(0, 16)));
+    meta.append(el("p", "新增 " + st.added + " 条记录、" + st.errors_added + " 个易错点，跳过 " + st.skipped + " 条。"));
+    if (pending) {
+      const names = st.waiting_platforms.join("、");
+      meta.append(el("p", "有 " + st.waiting + " 个来源还在等待数据" + (names ? "（" + names + "）" : "") +
+        "。这里只显示本机导入情况，无法确认网页对话是否有更新。", "sync-warning"));
+    }
+    if (issue) meta.append(el("p", "部分记录可能未同步。请检查本机同步日志。", "sync-warning"));
   } else {
-    $("stamp").textContent = `离线快照 · ${data.today}`;
-    dotEl.className = "sync-dot idle";
-    $("sync-meta").textContent = "提示：可通过本地 Agent 自动存档、每晚定时同步或剪贴板导入自动更新";
+    meta.append(el("p", "暂无同步记录。"));
   }
+  meta.append(el("p", "数据截至 " + data.today + "。本页不会联网，更新后请重新生成并打开最新的 HTML 文件。", "muted"));
+}
+
+function progressBar(label, amount, value, percent, cls) {
+  const box = el("div");
+  const row = el("div", null, "metric-row");
+  row.append(el("span", label), el("small", amount), el("b", value));
+  const track = el("div", null, "track");
+  const fill = el("div", null, cls);
+  fill.style.width = percent + "%";
+  track.append(fill);
+  box.append(row, track);
+  return box;
 }
 
 function renderProjectCards() {
   const wrap = $("cards");
-  wrap.replaceChildren();
-  $("count").textContent = data.projects.length;
+  const chooser = $("project-switch");
+  const demo = data.projects.every(proj => proj.history[0]?.note.startsWith("虚构示例"));
+  $("count").textContent = demo ? "虚构示例" : data.projects.length + " 门";
+  if (demo) document.title = "学习旅程 · 虚构示例";
   data.projects.forEach((item, idx) => {
-    const theme = [["#136456", "#dff2e9"], ["#3f589c", "#eaeeff"], ["#a75b2c", "#fcebd9"], ["#2b6ca3", "#e6f2ff"]][idx % 4];
+    const option = el("option", item.name);
+    option.value = String(idx);
+    chooser.append(option);
+    const theme = [["#136456", "#dff2e9"], ["#3f589c", "#eaeefe"], ["#99511d", "#fcebd9"], ["#2b6ca3", "#e6f2ff"]][idx % 4];
     const b = el("button", null, "card");
     b.type = "button";
     b.style.setProperty("--tone", theme[0]);
     b.style.setProperty("--tint", theme[1]);
-    b.setAttribute("aria-pressed", String(idx === selectedProjectIdx));
-
-    const iconChar = /python/i.test(item.name) ? "</>" : /代数|数学/.test(item.name) ? "∑" : /英|语/.test(item.name) ? "Aa" : "✦";
+    b.setAttribute("aria-controls", "workspace");
+    const icon = /python/i.test(item.name) ? "</>" : /代数|数学/.test(item.name) ? "∑" : /英|语/.test(item.name) ? "Aa" : "✦";
     const top = el("div", null, "card-top");
     const titleBox = el("div", null, "card-title");
-    titleBox.append(
-      el("strong", item.name),
-      el("small", `${item.paused ? "已暂停" : "当前：" + item.stage} · ${item.chapters.length} 章 / ${item.total} 知识点`)
-    );
-    top.append(el("span", iconChar, "icon"), titleBox);
+    const stage = (item.paused ? "已暂停 · " : "") + item.stage;
+    const title = el("strong");
+    item.name.split(" · ").forEach((part, i) => {
+      if (i) title.append(el("span", " · ", "title-divider"));
+      title.append(el("span", part));
+    });
+    titleBox.append(title, el("small", stage));
+    const glyph = el("span", icon, "icon");
+    glyph.setAttribute("aria-hidden", "true");
+    top.append(glyph, titleBox);
     b.append(top);
 
     const bars = el("div", null, "dual-bars");
     const c = item.learning;
-    const studyRow = el("div");
-    const sr = el("div", null, "metric-row");
-    sr.append(
-      el("span", c.provisional ? "已学进度（暂定）" : "已学进度"),
-      el("small", `${c.done}/${c.total} ${c.unit} · 知识点 ${item.topic_learning.done}/${item.topic_learning.total}`),
-      el("b", `${c.percent}%`)
+    const unit = c.unit === "个知识点" ? "点" : c.unit;
+    const mastered = item.done + "/" + item.total;
+    bars.append(
+      progressBar(c.provisional ? "暂定已学" : "已学", c.done + "/" + c.total + " " + unit, c.percent + "%", c.percent, "fill-study"),
+      progressBar("掌握", mastered + " 点", item.assessed ? item.percent + "%" : "待测", item.percent, "fill-mastery")
     );
-    const stTrack = el("div", null, "track");
-    const stFill = el("div", null, "fill-study");
-    stFill.style.width = `${c.percent}%`;
-    stTrack.append(stFill);
-    studyRow.append(sr, stTrack);
-
-    const masteryRow = el("div");
-    const mr = el("div", null, "metric-row");
-    mr.append(
-      el("span", "真实掌握度"),
-      el("small", `已验证 ${item.done}/${item.total} 知识点`),
-      el("b", item.assessed ? `${item.percent}%` : "待测")
-    );
-    const msTrack = el("div", null, "track");
-    const msFill = el("div", null, "fill-mastery");
-    msFill.style.width = `${item.percent}%`;
-    msTrack.append(msFill);
-    masteryRow.append(mr, msTrack);
-
-    bars.append(studyRow, masteryRow);
     b.append(bars);
 
     const foot = el("div", null, "card-foot");
-    if (item.active_errors_count > 0) {
-      foot.append(pill(`活跃易错 ${item.active_errors_count}`, "pill-coral"));
-    } else {
-      foot.append(pill("无活跃易错点", "pill-green"));
-    }
-    const mb = item.mastery_breakdown;
-    if (mb.weak > 0) foot.append(pill(`薄弱 ${mb.weak}`, "pill-coral"));
-    if (mb.needs_review > 0) foot.append(pill(`需复习 ${mb.needs_review}`, "pill-amber"));
-    if (mb.unassessed > 0) foot.append(pill(`待测 ${mb.unassessed}`, "pill-slate"));
+    if (item.active_errors_count) foot.append(pill("易错 " + item.active_errors_count, "pill-coral"));
+    else foot.append(pill("暂无易错", "pill-green"));
+    const assessed = "已测 " + item.assessed + "/" + item.total + " 点";
+    foot.append(el("small", assessed));
     b.append(foot);
-
-    b.onclick = () => selectProject(idx);
+    b.title = item.name + " · " + stage + " · " + assessed + "，其中已掌握 " + item.done + " 点";
+    b.onclick = () => {
+      selectProject(idx);
+      if ($("resume").getBoundingClientRect().top > window.innerHeight - 140) $("resume").scrollIntoView();
+    };
     wrap.append(b);
   });
+  chooser.onchange = () => {
+    const section = document.querySelector("nav a.active")?.hash.slice(1) || "home";
+    selectProject(Number(chooser.value));
+    $(section).scrollIntoView({ behavior: "instant" });
+  };
+}
+
+// Exclude administrative edits and error annotations from the resume preview.
+function recentActivity(proj) {
+  return proj.history.filter(e => proj.recent_seqs.includes(e.seq));
+}
+
+function showChapter(ch) {
+  $("topic-search").value = "";
+  treeFilter = "all";
+  openChapters.add(ch.id);
+  renderChapterTree();
+  const target = Array.from($("chapter-tree").children).find(box => box.dataset.chapter === ch.id);
+  if (!target) return;
+  target.querySelector(".chapter-head").focus({ preventScroll: true });
+  target.scrollIntoView({ block: "start" });
+}
+
+function renderRoute() {
+  const wrap = $("route");
+  wrap.replaceChildren();
+  const heading = el("div", null, "route-title");
+  heading.append(el("strong", "章节进度"), el("span", "已学 " + p.topic_learning.done + "/" + p.total + " 个知识点"));
+  const steps = el("div", null, "route-steps");
+  for (const ch of p.chapters) {
+    const button = el("button", null, "route-step");
+    button.type = "button";
+    const amount = ch.studied_count + "/" + ch.total_topics;
+    const hint = ch.topics.includes(p.focus);
+    const label = ch.title + "，已学 " + amount + "，已验证掌握 " + ch.mastered_count + "/" + ch.total_topics;
+    button.title = label;
+    button.setAttribute("aria-label", label);
+    if (hint) button.setAttribute("aria-current", "step");
+    const track = el("div", null, "track");
+    const fill = el("div", null, "fill-study");
+    fill.style.width = ch.study_percent + "%";
+    track.append(fill);
+    button.append(track, el("span", ch.title), el("small", amount));
+    button.onclick = () => showChapter(ch);
+    steps.append(button);
+  }
+  wrap.append(heading, steps);
+  const active = steps.querySelector("[aria-current]");
+  if (active) steps.scrollLeft = active.offsetLeft - (steps.clientWidth - active.offsetWidth) / 2;
 }
 
 function renderHero() {
-  $("eyebrow").textContent = (p.paused ? "已暂停" : p.focus ? "当前推进主线" : "已完成路线") + "　/　" + p.name;
+  $("eyebrow").textContent = (p.paused ? "已暂停" : p.focus ? "下一步" : "已完成路线") + "　/　" + p.name;
   const focusNode = p.focus ? getNode(p, p.focus) : null;
-  $("focus").textContent = focusNode ? `${focusNode.chapter} · ${focusNode.title}` : "当前路线已全部验证掌握";
+  $("focus").textContent = focusNode ? focusNode.chapter + " · " + focusNode.title : "当前路线已全部验证掌握";
   $("task").textContent = p.next;
+  renderRoute();
+  const recent = $("recent");
+  const latest = recentActivity(p).at(-1);
+  recent.replaceChildren();
+  recent.hidden = !latest;
+  if (latest) {
+    recent.append(el("small", "最近记录 · " + latest.date + " · " + latest.label), el("p", latest.note));
+    const line = recent.lastChild;
+    if (latest.note.length > 86) {
+      const full = el("details", null, "recent-more");
+      full.append(el("summary", latest.note.slice(0, 80) + "…"), line);
+      recent.append(full);
+    }
+  }
+  $("goal-info").open = false;
   $("goal").textContent = [
-    p.goal,
-    p.course?.basis,
-    p.course?.scope,
-    p.learning.provisional ? "暂定路线" : ""
+    p.goal, p.course?.basis, p.course?.scope, p.learning.provisional ? "暂定路线" : ""
   ].filter(Boolean).join(" · ");
 }
 
@@ -634,14 +712,14 @@ function renderTop3() {
   list.replaceChildren();
   const tasks = top3Scope === "all" ? (data.top_tasks_global || []) : (p.top_tasks || []);
   if (!tasks.length) {
-    list.append(el("p", "当前暂无待复习项，可以继续推进新章节或做一道综合迁移题。", "muted"));
+    list.append(el("p", p.paused && top3Scope === "project" ? "这门课已暂停，准备好时再继续。" : "当前暂无待复习项。", "muted"));
     return;
   }
   tasks.forEach((t, idx) => {
     const card = el("div", null, "top3-item" + (t.priority === "P1" ? " p1" : ""));
     const head = el("div", null, "top3-head");
     head.append(
-      pill(`#${idx + 1} ${t.priority}`, t.priority === "P1" ? "pill-coral" : t.priority === "P2" ? "pill-amber" : "pill-blue"),
+      pill(`第 ${idx + 1} 项`, t.priority === "P1" ? "pill-coral" : t.priority === "P2" ? "pill-amber" : "pill-blue"),
       pill(t.tag, t.priority === "P1" ? "pill-coral" : "pill-slate"),
       el("strong", `${t.chapter} · ${t.topic_title}`)
     );
@@ -649,11 +727,11 @@ function renderTop3() {
     card.append(head, el("div", t.reason, "top3-reason"));
 
     const acts = el("div", null, "top3-actions");
-    const btnLocate = el("button", "定位节点", "btn-xs btn-ghost");
+    const btnLocate = el("button", "查看知识点", "btn-xs btn-ghost");
     btnLocate.type = "button";
     btnLocate.onclick = () => jumpToProjectNode(t.project_id, t.node_id);
 
-    const btnPrompt = el("button", "复制靶向练习提示词", "btn-xs " + (t.priority === "P1" ? "btn-coral" : ""));
+    const btnPrompt = el("button", "复制出题提示词", "btn-xs " + (t.priority === "P1" ? "btn-coral" : ""));
     btnPrompt.type = "button";
     btnPrompt.onclick = () => {
       const targetProj = data.projects.find(x => x.id === t.project_id) || p;
@@ -702,7 +780,7 @@ function renderErrorBarSvg(allErrs) {
   rows.forEach((r, i) => {
     const y = padTop + i * rowH;
     const g = svgEl("g", { style: "cursor:pointer" }, s);
-    svgEl("title", {}, g, `${r.category}：累计 ${r.total} 次（待脱敏 ${r.active}，已脱敏 ${r.resolved}）`);
+    svgEl("title", {}, g, `${r.category}：累计 ${r.total} 次（待处理 ${r.active}，已解决 ${r.resolved}）`);
     const selected = diagCategory === r.category;
     if (selected) {
       svgEl("rect", { x: 2, y: y - 3, width: W - 4, height: 28, rx: 7, fill: "#e6f3ec" }, g);
@@ -735,7 +813,7 @@ function renderErrorDonutSvg(allErrs) {
   };
   const total = counts.active + counts.improving + counts.resolved;
   const W = 320, H = 148;
-  const s = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: "img", "aria-label": "薄弱点脱敏进度环形图" }, box);
+  const s = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: "img", "aria-label": "易错点处理进度环形图" }, box);
   const cx = 74, cy = 74, r = 46, circ = 2 * Math.PI * r;
   svgEl("circle", { cx, cy, r, fill: "none", stroke: "#e5ede8", "stroke-width": 15 }, s);
 
@@ -758,14 +836,14 @@ function renderErrorDonutSvg(allErrs) {
       offset += len;
     }
   }
-  const pct = total ? Math.round((counts.resolved * 100) / total) : 100;
-  svgEl("text", { x: cx, y: cy + 2, "text-anchor": "middle", fill: "#162d2b", "font-size": 21, "font-weight": 750 }, s, `${pct}%`);
-  svgEl("text", { x: cx, y: cy + 20, "text-anchor": "middle", fill: "#5c746f", "font-size": 11 }, s, "已脱敏率");
+  const pct = total ? Math.round((counts.resolved * 100) / total) + "%" : "—";
+  svgEl("text", { x: cx, y: cy + 2, "text-anchor": "middle", fill: "#162d2b", "font-size": 21, "font-weight": 750 }, s, pct);
+  svgEl("text", { x: cx, y: cy + 20, "text-anchor": "middle", fill: "#5c746f", "font-size": 11 }, s, total ? "已解决比例" : "暂无记录");
 
   const legend = [
     ["活跃易错", counts.active, "#c9462d"],
     ["改善中", counts.improving, "#d48a28"],
-    ["已复测脱敏", counts.resolved, "#136456"]
+    ["已解决", counts.resolved, "#136456"]
   ];
   legend.forEach(([label, val, col], i) => {
     const y = 38 + i * 32;
@@ -784,7 +862,7 @@ function renderDiagnostics() {
   const banner = $("high-risk-banner");
   if (highRisks.length) {
     banner.hidden = false;
-    banner.replaceChildren(el("h3", `⚠ 高频 / 长期未脱敏易错点预警（${highRisks.length} 项需优先攻克）`));
+    banner.replaceChildren(el("h3", `反复出现或较久未解决的易错点（${highRisks.length} 项）`));
     const list = el("div", null, "risk-items");
     highRisks.slice(0, 4).forEach(ep => {
       const row = el("div", null, "risk-row");
@@ -814,7 +892,7 @@ function renderDiagnostics() {
     ["all", `全部 (${allErrs.length})`, ""],
     ["active", `活跃易错 (${allErrs.filter(e => e.status === "active").length})`, "chip-coral"],
     ["improving", `改善中 (${allErrs.filter(e => e.status === "improving").length})`, "chip-amber"],
-    ["resolved", `已复测脱敏 (${allErrs.filter(e => e.status === "resolved").length})`, ""]
+    ["resolved", `已解决 (${allErrs.filter(e => e.status === "resolved").length})`, ""]
   ];
   for (const [val, lbl, cls] of statusItems) {
     const b = el("button", lbl, "chip " + cls);
@@ -934,7 +1012,7 @@ function renderRhythmSvg(days) {
     const x = padL + i * step + (step - barW) / 2;
     const intensity = d.total === 0 ? "#e9efec" : d.total === 1 ? "#a7dac2" : d.total === 2 ? "#4da68c" : "#136456";
     const cell = svgEl("rect", { x, y: 6, width: barW, height: 10, rx: 3, fill: intensity }, s);
-    svgEl("title", {}, cell, `${d.date}：共 ${d.total} 项（新学 ${d.learn} · 练习 ${d.practice} · 测验 ${d.quiz} · 复盘 ${d.review}）`);
+    svgEl("title", {}, cell, `${d.date}：共 ${d.total} 项（阅读与学完 ${d.learn} · 练习 ${d.practice} · 测验 ${d.quiz} · 错因标记 ${d.review}）`);
   });
 
   // Subtle horizontal grid lines
@@ -955,7 +1033,7 @@ function renderRhythmSvg(days) {
     const x = padL + i * step + (step - barW) / 2;
     let curY = padT + plotH;
     const g = svgEl("g", {}, s);
-    svgEl("title", {}, g, `${d.date}：新学 ${d.learn} · 练习 ${d.practice} · 测验 ${d.quiz} · 错题复盘 ${d.review}`);
+    svgEl("title", {}, g, `${d.date}：阅读与学完 ${d.learn} · 练习 ${d.practice} · 测验 ${d.quiz} · 错因标记 ${d.review}`);
     for (const [key, col] of stackColors) {
       if (!d[key]) continue;
       const h = (d[key] / maxY) * plotH;
@@ -975,11 +1053,11 @@ function renderChapterCompareSvg(chapters) {
     box.append(el("p", "暂无章节数据", "muted"));
     return;
   }
-  const W = 540, padL = 34, padR = 14, padT = 28, padB = 46;
+  const W = Math.max(430, chapters.length * 92 + 48), padL = 34, padR = 14, padT = 28, padB = 46;
   const H = 176, plotW = W - padL - padR, plotH = H - padT - padB;
   const groupW = plotW / chapters.length;
   const barW = Math.min(22, Math.max(10, groupW * 0.28));
-  const s = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: "img", "aria-label": "各章节学完率与真实掌握率双柱对比图" }, box);
+  const s = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: "img", "aria-label": "各章节学完率与已验证掌握比例" }, box);
 
   [0, 50, 100].forEach(v => {
     const y = padT + plotH - (v / 100) * plotH;
@@ -991,14 +1069,15 @@ function renderChapterCompareSvg(chapters) {
     const cx = padL + i * groupW + groupW / 2;
     const hStudy = (ch.study_percent / 100) * plotH;
     const hMast = (ch.mastery_percent / 100) * plotH;
-    const g = svgEl("g", { style: "cursor:pointer" }, s);
-    svgEl("title", {}, g, `${ch.title}：已学完 ${ch.studied_count}/${ch.total_topics} (${ch.study_percent}%) ｜ 真实掌握 ${ch.mastered_count}/${ch.total_topics} (${ch.mastery_percent}%)${ch.pseudo_mastery ? " · 待验证假性熟练预警" : ""}`);
+    const tested = ch.assessed_count ? ch.mastery_percent + "%" : "待测";
+    const g = svgEl("g", { style: "cursor:pointer", role: "button", tabindex: 0, "aria-label": "查看 " + ch.title }, s);
+    svgEl("title", {}, g, `${ch.title}：已学完 ${ch.studied_count}/${ch.total_topics} (${ch.study_percent}%) ｜ 真实掌握 ${ch.mastered_count}/${ch.total_topics} （${tested}）`);
 
     svgEl("rect", {
-      x: cx - barW - 2, y: padT + plotH - hStudy, width: barW, height: Math.max(2, hStudy), rx: 4, fill: "#2b6ca3"
+      x: cx - barW - 2, y: padT + plotH - hStudy, width: barW, height: hStudy, rx: 4, fill: "#2b6ca3"
     }, g);
     svgEl("rect", {
-      x: cx + 2, y: padT + plotH - hMast, width: barW, height: Math.max(2, hMast), rx: 4, fill: "#136456"
+      x: cx + 2, y: padT + plotH - hMast, width: barW, height: hMast, rx: 4, fill: "#136456"
     }, g);
 
     if (ch.pseudo_mastery) {
@@ -1008,38 +1087,38 @@ function renderChapterCompareSvg(chapters) {
 
     const shortName = ch.title.length > 6 ? ch.title.slice(0, 6) + "…" : ch.title;
     svgEl("text", { x: cx, y: H - 22, "text-anchor": "middle", fill: "#203b37", "font-size": 11.5, "font-weight": 600 }, g, shortName);
-    svgEl("text", { x: cx, y: H - 7, "text-anchor": "middle", fill: "#6b827d", "font-size": 10 }, g, `${ch.study_percent}% / ${ch.mastery_percent}%`);
-    g.onclick = () => {
-      openChapters.add(ch.id);
-      renderChapterTree();
-      $("map").scrollIntoView({ behavior: "smooth", block: "start" });
+    svgEl("text", { x: cx, y: H - 7, "text-anchor": "middle", fill: "#6b827d", "font-size": 10 }, g, `${ch.study_percent}% / ${tested}`);
+    g.onkeydown = ev => {
+      if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); g.onclick(); }
     };
+    g.onclick = () => showChapter(ch);
   });
 }
 
 function renderReport() {
   const an = p.analytics;
-  const block = an.periods[reportPeriod];
+  const block = reportPeriod === "recent" ? an.recent : an.periods[reportPeriod];
   const cur = block.current;
   const prev = block.previous;
-  $("report-range").textContent = `${block.label} · ${block.range}`;
+  $("report-range").textContent = p.name + " · " + block.range;
 
   const kpis = $("growth-kpis");
   kpis.replaceChildren();
-  const deltaText = (curVal, prevVal) => {
-    if (!prev) return "累计总量";
-    const diff = curVal - prevVal;
-    return `较上周期 ${diff >= 0 ? "+" : ""}${diff}（上周期 ${prevVal}）`;
+  const prevLabel = { recent: "前 7 天", week: "上周全周", month: "上月整月" }[reportPeriod];
+  const comparison = (key, fallback) => {
+    if (!prev) return fallback;
+    const diff = cur[key] - prev[key];
+    return prevLabel + " " + prev[key] + " · " + (diff === 0 ? "持平" : "相差 " + (diff > 0 ? "+" : "") + diff);
   };
   const items = [
-    ["新推进已学知识点", cur.studied_delta, prev ? deltaText(cur.studied_delta, prev.studied_delta) : "累计已学知识点", ""],
-    ["新验证掌握", cur.mastered_delta, prev ? deltaText(cur.mastered_delta, prev.mastered_delta) : "独立复测达标", "kpi-good"],
-    ["已脱敏消灭旧薄弱点", cur.resolved_delta, prev ? deltaText(cur.resolved_delta, prev.resolved_delta) : "累计脱敏数", "kpi-good"],
-    ["新暴露 / 复发易错点", cur.exposed_count, prev ? deltaText(cur.exposed_count, prev.exposed_count) : "累计识别易错点", cur.exposed_count > 0 ? "kpi-warn" : ""]
+    ["已学知识点净变化", cur.studied_delta, comparison("studied_delta", "当前已学知识点"), ""],
+    ["已掌握净变化", cur.mastered_delta, comparison("mastered_delta", "当前已验证掌握"), "kpi-good"],
+    ["易错点标为已解决", cur.resolved_delta, comparison("resolved_delta", "累计解决次数"), "kpi-good"],
+    ["新记与复发错因", cur.exposed_count, comparison("exposed_count", "累计记录次数"), cur.exposed_count > 0 ? "kpi-warn" : ""]
   ];
   for (const [label, val, sub, cls] of items) {
     const k = el("div", null, "kpi " + cls);
-    k.append(el("small", label), el("div", String(val >= 0 ? val : val), "kpi-val"), el("div", sub, "kpi-delta"));
+    k.append(el("small", label), el("div", String(val), "kpi-val"), el("div", sub, "kpi-delta"));
     kpis.append(k);
   }
 
@@ -1047,19 +1126,17 @@ function renderReport() {
   const c = p.learning;
   const strip = $("report-summary-strip");
   strip.replaceChildren(
-    document.createTextNode(
-      `当前最新口径（${p.chapters.length} 章 / ${p.total} 考点）：已学完 ${c.done}/${c.total}${c.unit}（${c.percent}%，知识点覆盖 ${p.topic_learning.done}/${p.topic_learning.total}） · ` +
-      `真实掌握 ${p.done}/${p.total}（${p.assessed ? p.percent + "%" : "待测"}） · 本期练习 ${cur.practice} 次 · 独立测验 ${cur.tests} 次${scoreStr} · 错题复盘 ${cur.reviews} 次`
-    )
+    el("p", "本期练习 " + cur.practice + " 次 · 测验与验证 " + cur.tests + " 次" + scoreStr +
+      " · 阅读与学完记录 " + cur.learn + " 条 · 易错与复习标记 " + cur.reviews + " 条"),
+    el("p", "当前已学 " + c.done + "/" + c.total + c.unit + (c.provisional ? "（暂定）" : "") +
+      (c.by === "stage" ? "，覆盖 " + p.topic_learning.done + "/" + p.total + " 个知识点" : "") +
+      " · 已测 " + p.assessed + "/" + p.total + " 个知识点，已验证掌握 " + p.done + " 个")
   );
-
-  // Move denominator/replan transition note (e.g. 0/10 -> 0/18) into a collapsed footnote
-  const legacyLine = reportPeriod === "week" ? p.report["本周"] : reportPeriod === "month" ? p.report["本月"] : "";
-  const hasReplan = legacyLine && legacyLine.includes("路线有调整");
-  if (hasReplan) {
+  if (cur.replanned || cur.progress_updates) {
     const fn = el("details", null, "report-footnote");
-    fn.append(el("summary", "查看口径调整注脚（本期含知识树细化/范围变更）"));
-    fn.append(el("p", legacyLine));
+    fn.append(el("summary", "本期含路线调整或进度补录，净变化可能包含以前学过的内容。"));
+    fn.append(el("p", "净变化按期末数量减去期初数量计算。学习节奏依据登记的学习日期，不把调整路线、补录进度或编辑错题算作练习。"));
+    if (reportPeriod === "week" || reportPeriod === "month") fn.append(el("p", p.report[block.label]));
     strip.append(fn);
   }
 
@@ -1068,6 +1145,12 @@ function renderReport() {
 }
 
 function matchesTreeFilter(n) {
+  const query = $("topic-search").value.trim().toLowerCase();
+  if (query) {
+    const words = [n.title, n.id, n.chapter, n.module, n.task, n.summary,
+      ...(n.content_outline?.formulas || []).map(f => f.name + " " + f.latex)];
+    if (!words.join(" ").toLowerCase().includes(query)) return false;
+  }
   if (treeFilter === "all") return true;
   if (treeFilter === "weak") return n.mastery_status === "weak";
   if (treeFilter === "needs_review") return n.mastery_status === "needs_review";
@@ -1090,7 +1173,11 @@ function renderChapterTree() {
     const b = el("button", lbl, "chip " + cls);
     b.type = "button";
     b.setAttribute("aria-pressed", String(treeFilter === val));
-    b.onclick = () => { treeFilter = val; renderChapterTree(); };
+    b.onclick = () => {
+      treeFilter = val;
+      if (val !== "all") p.chapters.forEach(ch => openChapters.add(ch.id));
+      renderChapterTree();
+    };
     filters.append(b);
   }
 
@@ -1101,12 +1188,13 @@ function renderChapterTree() {
   for (const ch of p.chapters) {
     const chNodes = ch.topics.map(id => getNode(p, id)).filter(Boolean);
     const matching = chNodes.filter(matchesTreeFilter);
-    if (treeFilter !== "all" && !matching.length) continue;
+    if (!matching.length) continue;
     visibleCount += matching.length;
 
-    const isOpen = openChapters.has(ch.id) || treeFilter !== "all";
+    const isOpen = openChapters.has(ch.id);
     const box = el("div", null, "chapter-box" + (isOpen ? " open" : "") + (ch.pseudo_mastery ? " pseudo" : ""));
 
+    box.dataset.chapter = ch.id;
     const head = el("button", null, "chapter-head");
     head.type = "button";
     head.setAttribute("aria-expanded", String(isOpen));
@@ -1162,13 +1250,19 @@ function renderChapterTree() {
       main.append(sub);
 
       const acts = el("div", null, "topic-actions");
-      const btnCopy = el("button", "复制续学/测验词", "btn-xs btn-ghost");
+      const btnCopy = el("button", "复制出题提示词", "btn-xs btn-ghost");
       btnCopy.type = "button";
       btnCopy.onclick = ev => {
         ev.stopPropagation();
         copyText(buildTopicPrompt(p, n), `${n.title} · 续学/测验提示词`);
       };
-      acts.append(btnCopy);
+      const openDetail = el("button", "查看详情", "btn-xs");
+      openDetail.type = "button";
+      openDetail.onclick = ev => {
+        ev.stopPropagation();
+        inspectNode(n.id, true);
+      };
+      acts.append(openDetail, btnCopy);
 
       row.append(main, acts);
 
@@ -1268,8 +1362,8 @@ function drawGraph() {
       svgEl("text", { x: nodeW - 14, y: 24, "text-anchor": "middle", fill: "#fff", "font-size": 10, "font-weight": 700 }, nodeG, String(n.active_errors_count));
     }
 
-    nodeG.onclick = () => inspectNode(n.id, false);
-    nodeG.onkeydown = ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); inspectNode(n.id, false); } };
+    nodeG.onclick = () => inspectNode(n.id, true);
+    nodeG.onkeydown = ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); inspectNode(n.id, true); } };
   }
 }
 
@@ -1309,13 +1403,16 @@ function inspectNode(id, scrollMap = false) {
   jumpTreeBtn.onclick = () => {
     const chObj = p.chapters.find(c => c.topics.includes(n.id));
     if (chObj) openChapters.add(chObj.id);
-    if (treeFilter !== "all" && !matchesTreeFilter(n)) treeFilter = "all";
+    if (!matchesTreeFilter(n)) {
+      treeFilter = "all";
+      $("topic-search").value = "";
+    }
     renderChapterTree();
     const targetRow = $("chapter-tree").querySelector(`[data-topic-row="${n.id}"]`);
     if (targetRow) {
       const det = targetRow.querySelector("details.topic-outline");
       if (det) det.open = true;
-      targetRow.scrollIntoView({ behavior: "smooth", block: "center" });
+      targetRow.scrollIntoView({ block: "start" });
       targetRow.classList.remove("pulse");
       void targetRow.offsetWidth;
       targetRow.classList.add("pulse");
@@ -1346,7 +1443,7 @@ function inspectNode(id, scrollMap = false) {
       rightBox.append(el("p", `测验 ${a.date} · ${a.score} 分（题号 ${a.task_id}）：${a.note}`));
     });
   } else {
-    rightBox.append(el("p", "尚无独立测验记录（保持“待测”不虚报）。"));
+    rightBox.append(el("p", "尚无独立测验记录。"));
   }
   const nodeErrs = (p.error_patterns || []).filter(e => e.node === n.id);
   if (nodeErrs.length) {
@@ -1374,7 +1471,7 @@ function inspectNode(id, scrollMap = false) {
   }
 
   if (scrollMap) {
-    $("map").scrollIntoView({ behavior: "smooth", block: "start" });
+    d.scrollIntoView({ block: "start" });
     d.focus({ preventScroll: true });
   }
 }
@@ -1391,7 +1488,8 @@ function renderTimeline() {
   const allEvents = (histScope === "all"
     ? data.projects.flatMap(proj => proj.history.map(e => ({ ...e, project_id: proj.id, project_name: proj.name })))
     : p.history.map(e => ({ ...e, project_id: p.id, project_name: p.name }))
-  ).sort((a, b) => (b.recorded || b.date).localeCompare(a.recorded || a.date) || b.seq - a.seq);
+  ).sort((a, b) => b.date.localeCompare(a.date) ||
+    (b.recorded || b.date).localeCompare(a.recorded || a.date) || b.seq - a.seq);
 
   // Refresh platform dropdown preserving selection
   const pfSel = $("platform-filter");
@@ -1408,7 +1506,10 @@ function renderTimeline() {
 
   const typeFilter = $("filter").value;
   const pfFilter = pfSel.value;
+  const query = $("history-search").value.trim().toLowerCase();
   const rows = allEvents.filter(e => {
+    if (query && ![e.date, e.title, e.chapter, e.label, e.note, e.task_id, e.project_name,
+      ...(e.errors || []).map(err => err.symptom)].join(" ").toLowerCase().includes(query)) return false;
     if (pfFilter && (e.platform || "local") !== pfFilter) return false;
     if (!typeFilter) return true;
     if (typeFilter === "mistakes_tests") {
@@ -1473,24 +1574,29 @@ function renderTimeline() {
     wrap.append(card);
   }
   $("more").hidden = rows.length <= histLimit;
+  $("more").textContent = "展开更多记录（剩余 " + Math.max(0, rows.length - histLimit) + " 条）";
 }
 
 function selectProject(idx) {
   selectedProjectIdx = idx;
   p = data.projects[idx];
   selectedNodeId = p.focus || p.nodes[0]?.id || null;
-  // Auto-open current/weak chapters on switch
+  $("topic-search").value = "";
+  $("history-search").value = "";
+  // The current chapter is expanded; the remaining course stays easy to scan.
   openChapters = new Set(
     p.chapters
-      .filter(ch => ch.title === p.stage || ch.weak_count > 0 || ch.active_errors > 0 || ch.topics.includes(selectedNodeId))
+      .filter(ch => ch.topics.includes(selectedNodeId))
       .map(ch => ch.id)
   );
   if (!openChapters.size && p.chapters.length) openChapters.add(p.chapters[0].id);
 
   diagCategory = "all";
+  treeFilter = "all";
   histLimit = 8;
 
-  renderProjectCards();
+  $("project-switch").value = String(idx);
+  Array.from($("cards").children).forEach((b, i) => b.setAttribute("aria-pressed", String(i === idx)));
   renderHero();
   renderTop3();
   renderDiagnostics();
@@ -1516,6 +1622,11 @@ bindSegmented("diag-scope", val => { diagScope = val; diagCategory = "all"; rend
 bindSegmented("report-tabs", val => { reportPeriod = val; renderReport(); });
 bindSegmented("hist-scope", val => { histScope = val; histLimit = 8; renderTimeline(); });
 
+$("topic-search").oninput = () => {
+  p.chapters.forEach(ch => openChapters.add(ch.id));
+  renderChapterTree();
+};
+$("history-search").oninput = () => { histLimit = 8; renderTimeline(); };
 $("expand-all").onclick = () => { p.chapters.forEach(c => openChapters.add(c.id)); renderChapterTree(); };
 $("collapse-all").onclick = () => { openChapters.clear(); renderChapterTree(); };
 $("inspect").onclick = () => { if (selectedNodeId) inspectNode(p.focus || selectedNodeId, true); };
@@ -1525,14 +1636,15 @@ $("copy").onclick = () => {
   const text = [
     `# ${p.name} · 续学简报`,
     `目标：${p.goal}`,
-    `进度：已学完 ${p.learning.done}/${p.learning.total}${p.learning.unit}（${p.learning.percent}%） · 真实掌握 ${p.done}/${p.total}（${p.percent}%）`,
+    `进度：已学完 ${p.learning.done}/${p.learning.total}${p.learning.unit}（${p.learning.percent}%） · 已验证掌握 ${p.done}/${p.total}（${p.assessed ? p.percent + "%" : "待测"}）`,
     `当前焦点：${focusNode ? focusNode.chapter + " / " + focusNode.title + " (" + focusNode.id + ")" : "已完成"}`,
     `下一步：${p.next}`,
     activeErrs.length ? "活跃易错点：" : "",
     ...activeErrs.map(e => `- [${e.category} ×${e.repeat_count}] ${e.chapter}·${e.topic_title}：${e.symptom}`),
     "最近记录：",
-    ...p.history.slice(-5).map(e => `- ${e.date} ${e.label} ${e.title || ""} ${e.score != null ? e.score + "分 " : ""}${e.note}`),
-    "请用中文按我的真实进度辅导，一次只出一道新题，不要提前给答案；批改后按【学习小结】输出错因与评分。"
+    ...recentActivity(p).slice(-5).map(e => `- ${e.date} ${e.label} ${e.title || ""} ${e.score != null ? e.score + "分 " : ""}${e.note}`),
+    "请按我的真实进度用中文辅导，一次只出一道新题，不提前给答案。",
+    summaryRequest(p.id, focusNode?.id)
   ].filter(Boolean).join("\n");
   copyText(text, `${p.name} · 续学简报`);
 };
@@ -1549,15 +1661,31 @@ for (const [status, name] of Object.entries(data.states)) {
 
 renderSyncHeader();
 if (data.projects.length) {
+  renderProjectCards();
   selectProject(0);
 } else {
+  $("project-switch").hidden = true;
+  document.querySelector("nav").hidden = true;
   $("workspace").hidden = true;
-  $("cards").append(el("p", "还没有学习项目。请告诉学习助手你想学什么，建项后再生成仪表盘。", "muted"));
+  const welcome = el("section", null, "welcome");
+  welcome.append(el("h2", "从第一门课开始"),
+    el("p", "选择一种开始方式，把复制的内容发给本机学习助手。可以带上教材目录、学习目标和当前章节。已有笔记时，只需指定你希望导入的部分。"));
+  for (const [label, prompt] of [
+    ["复制建课请求", "用 $learning-journey 帮我建一个学习项目。请先确认学科、课程目录、目标和当前进度，缺少教材时先规划暂定路线。建好后打开个人看板。"],
+    ["复制接续请求", "用 $learning-journey 接续我的学习进度。请先核对已有项目，只读取我指定的材料，分别列出已学内容和独立测评证据，去重后更新看板。"]
+  ]) {
+    const btn = el("button", label, welcome.querySelector("button") ? "" : "solid");
+    btn.type = "button";
+    btn.onclick = () => copyText(prompt, label);
+    welcome.append(btn);
+  }
+  $("cards").append(welcome);
 }
 
 function updateActiveNav() {
   const sections = ["home", "diagnostics", "report", "map", "history"];
-  const id = sections.filter(k => $(k) && $(k).getBoundingClientRect().top < 120).at(-1) || "home";
+  const atBottom = window.scrollY > 0 && window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+  const id = atBottom ? "history" : sections.filter(k => $(k).getBoundingClientRect().top <= 120).at(-1) || "home";
   document.querySelectorAll("nav a").forEach(a => a.classList.toggle("active", a.hash === "#" + id));
 }
 window.addEventListener("resize", () => { if (p) { drawGraph(); if (selectedNodeId) inspectNode(selectedNodeId, false); } });
