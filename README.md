@@ -1,130 +1,100 @@
-# Learning Journey v2 · 学习旅程
+# Learning Journey · 学习旅程
 
-A local-first, zero-dependency Agent Skill for deep cross-subject learning. Three-level knowledge tree, personal error-pattern diagnostics, frictionless 3-layer auto-archiving, native inline SVG offline dashboard, and universal adapters for all mainstream LLMs. Python 3.12 standard library only · MIT · Chinese interface.
+用一个 Agent Skill 管理数学、编程、外语等课程。打开离线看板就能看到学到哪一章、哪些内容还没测、上次做了什么，以及下一步可以练什么。
 
-同一份离线学习档案可以长期陪伴你学习数学、编程、生物信息或外语。v2 全面升级为 **“三层细粒度知识树 + 个人易错点精细诊断 + 三层无感自动存档 + 原生 SVG 可视化报告 + 全主流大模型通用接入”**，让你学完即可在本地看板直观看到真实掌握度与反复踩坑点，彻底告别每次手动提醒存档。
+**先看效果**　下载并解压后，双击 [examples/demo.html](examples/demo.html)。这是虚构的线性代数项目，查看时无需安装 Python 或浏览器扩展。要看自己的进度，请打开数据目录里的 `dashboard.html`。
 
-## 首次使用流程
+![虚构线性代数课程的本地仪表盘](references/demo.png)
 
-- 本工具不会自动翻阅你的全部聊天，也不会擅自创建系统定时任务。
-- 首次使用请先投喂：**学科、教材版本、学习范围/目标**（例如：线性代数、同济第七版、前五章期末复习），再按需启用可选的定时同步。
-- Windows 解压后双击根目录启动器即可，无需 Chrome 扩展。
-- 本地平台（Codex / Claude Code / Antigravity / Gemini / Cursor / Windsurf）按 `adapters/` 说明调用脚本；网页平台（ChatGPT / DeepSeek / Claude / Kimi / 豆包）复制学习小结后双击 `导入学习小结.bat` 一键入库。
+## 三种常用入口
 
-## 示例看板（虚构数据）
+| 想做的事 | Windows 入口 | 会发生什么 |
+| --- | --- | --- |
+| 看最新进度 | `Open-Dashboard.cmd` | 读取已保存的项目，重新生成并打开离线看板 |
+| 记录网页端学习 | `导入学习小结.bat` | 读取当前剪贴板，解析小结、查重并打开看板 |
+| 现在检查已配置来源 | `立即同步学习记录.bat` | 从上次位置检查本地笔记或已接入的导出文件 |
 
-![Dashboard](assets/screenshots/dashboard_top.png)
-![Dashboard](assets/screenshots/dashboard_mid.png)
-![Dashboard](assets/screenshots/dashboard_low.png)
+看板是自包含的 HTML 文件，可以离线打开或传到手机。源数据更新后，电脑上刷新已打开的页面。手机上需要重新传送最新文件。看板包含个人记录，请只分享虚构示例。
 
-**离线公式渲染**
+## 安装与建档
 
-![Formulas](assets/screenshots/formulas.png)
+写入数据和重新生成看板需要 Python 3.12，脚本仅使用标准库。解压后保留整个 `learning-journey` 目录。已有项目请先备份整个数据目录，更新程序时保留原数据目录。
 
-**知识图谱（前置依赖）**
+- **Codex**　将包含 `SKILL.md` 的文件夹放入本机的 Skills 目录。已有同名技能时，先核对路径和版本。打开学习会话后输入 `$learning-journey 显示我所有的学习项目`。
+- **其他本地 Agent**　参考 [接入说明](adapters/README.md)。使用同一个数据目录即可共享记录。只有实际加载规则、能运行本地命令的会话才能自动保存。
+- **纯网页或手机**　可用 [学习小结模板](templates/review.md)，把一条小结复制回电脑。无需交出账号或导出全部聊天。
 
-![Knowledge graph](assets/screenshots/graph.png)
+仅给出“帮我建一个线性代数项目”时，助手会先确认课程依据、学习目标、范围和当前进度。没有固定教材也可以用暂定路线。已经学过一部分时，指定可读取的笔记、对话、截图，或直接说明已学完的章节。助手会核对已有记录和缺口。见 [建档与旧记录导入](references/onboarding.md)。
 
-## 核心特性（v2）
+### 可以直接这样问
 
-- **100% 离线、零第三方依赖**：全部脚本仅用 Python 3.12 标准库；`dashboard.html` 为单文件自包含快照，全部图表与依赖图采用纯原生内联 SVG（严禁外网 CDN，严禁运行时 `fetch` 本地文件），直接双击即可在 Windows 桌面与手机浏览器流畅打开。
-- **三层细粒度知识树**：`学科 → 章节 (chapter) → 具体知识点 (topic)`，每个知识点独立记录学习状态（未开始 / 学习中 / 已学完）与真实掌握状态（待测 / 薄弱 / 需复习 / 已掌握），由知识点自动向上汇总，未测验节点始终保持“待测”绝不虚报。
-- **个人易错点精细诊断舱**：统一 6 大跨学科错因类别（`概念混淆`、`符号/计算粗心`、`参数/边界分类遗漏`、`步骤跳步/格式不规范`、`前置知识断层`、`看懂不会独立写`，支持自定义扩展），记录踩坑频次、避坑口诀与 `活跃易错 → 改善中 → 已复测脱敏` 完整流转，每条自带 **一键复制靶向纠错提示词**。
-- **三层联动“无感自动存档”**：
-  1. **本地 Agent 学完即静默存档**：通过 `SKILL.md` 及 `adapters/` 规则钩子，讲完小节、批改练习或暴露错因时自动调用 `journey.py auto-record` 落盘并刷新看板。
-  2. **每晚定时增量同步（智能双模式）**：`scripts/auto_sync.py` + `scripts/setup_schedule.ps1` 支持来源 A（本地 CLI 日志/目录）与来源 B（网页大模型对话桥接/收件箱），无需强迫打暗号即可从自然学习对话中提炼知识点与错因，按内容指纹严格去重，失败保留上次游标绝不破坏历史。
-  3. **跨端剪贴板兜底**：双击 `导入学习小结.bat` 读取剪贴板，无论是否带 `【学习小结】` 口令均可一键解析入库并刷新看板。
-- **原生 SVG 可视化学习报告**：支持 **本周 / 本月 / 全部** 切换，含近 30 天学习节奏图（不做惩罚性打卡）、各章节“学了 vs 真会了”双柱对比图（揪出假性熟练）、周期成长对比卡、可下钻章节知识树与结构化学习时间线。
+- “我按老师的目录学线代，共五章，已学完前四章，现在学第五章。先登记学习进度，未测的知识点保留待测。”
+- “上次停在哪里？给我看本周新增练习和未解决的易错点。”
+- “用一道新题检验我是否会做矩阵乘法。等我作答后再批改。”
+- “本月和上月有什么变化？顺便导出能粘贴给网页助手的简报。”
 
-## 快速开始
+## 读懂看板
 
-### 1. 一分钟试用演示看板
+| 位置 | 怎么看 |
+| --- | --- |
+| 学习总览 | 蓝条按计划中的章、课或知识点统计已学进度。绿条只计已验证掌握的知识点。两种分母可能不同。 |
+| 下一步 | 当前建议、最近记录和章节进度。点击章节直达对应知识树，顶部可以随时换课。 |
+| 学习报告 | 默认近 7 天，也可查看本周、本月和全部。对照期为前 7 天、完整上周或完整上月。进度补录和范围变更会在报告中提示。 |
+| 知识地图 | 按状态筛选或搜索章节、知识点、公式名。选择节点可查看前置、成绩、考点、公式及易错点。 |
+| 学习记录 | 按日期、题号或关键词搜索，也能按来源和活动筛选。整理错题、改路线不会增加练习次数。 |
+| 快照状态 | 点击日期查看最近导入统计。等待文件、未完整检查和没有新记录是不同情况。 |
+
+完成一章不会自动通过本章测验。阅读、主观自评和有提示的练习都不能证明掌握。前置满足后，同一知识点两道不同题号的独立测评各达 80 分才记为掌握。未测显示“待测”，已有测评但尚无达标节点时可以显示 0%。允许暂停与重排，不因中断天数扣减进度。
+
+## 从命令行使用
+
+以下命令在解压后的技能根目录运行。先用虚构项目试用时，传入一个尚不存在的目录。
 
 ```sh
-python -B examples/demo.py ../learning-demo
+python -B examples/demo.py ../my-learning-demo
+python -B scripts/journey.py --data ../my-learning-demo validate
 ```
 
-打开新建的 `../learning-demo/dashboard.html`，即可体验完整的三层知识树、高频易错预警、原生 SVG 报告与靶向提示词复制。
-
-### 2. 打开个人仪表盘 / 手动同步 / 剪贴板导入（Windows）
-
-- **Open-Dashboard.cmd**：刷新并打开个人离线仪表盘。
-- **立即同步学习记录.bat**：立刻执行一次本地与已配置来源的增量同步并刷新看板。
-- **导入学习小结.bat**：手机端或纯网页聊完后复制文本，双击自动解析去重并打开最新看板。
-
-### 3. 配置每晚定时自动同步（Windows 计划任务）
-
-```powershell
-# 默认每晚 22:30 自动增量同步并刷新 dashboard.html
-powershell -ExecutionPolicy Bypass -File scripts\setup_schedule.ps1 -Time "22:30"
-
-# 查看状态 / 卸载任务（不影响历史学习数据）
-powershell -ExecutionPolicy Bypass -File scripts\setup_schedule.ps1 -Status
-powershell -ExecutionPolicy Bypass -File scripts\setup_schedule.ps1 -Uninstall
-```
-
-私有同步配置保存在 `<learning-data>/sync/sources.json`（通用模板见 [templates/sync-sources.example.json](templates/sync-sources.example.json)），绝不写入开源仓库。
-
-## 全主流大模型开箱即用接入
-
-详见 [adapters/README.md](adapters/README.md)：
-
-- **OpenAI Codex**：[adapters/codex.md](adapters/codex.md)
-- **Claude Code**：[adapters/CLAUDE.md](adapters/CLAUDE.md)
-- **Antigravity / Gemini CLI**：[adapters/GEMINI.md](adapters/GEMINI.md)
-- **Cursor / Windsurf**：[adapters/cursor-windsurf.md](adapters/cursor-windsurf.md)
-- **纯网页端（ChatGPT / DeepSeek / Gemini / Kimi / 豆包）**：[adapters/web-llms.md](adapters/web-llms.md)
-
-## 常用 CLI 命令
+建立自己的项目时，参照 [计划模板](templates/plan.json) 在技能目录外准备 JSON。下面的示例使用模板的项目和知识点 ID，操作时替换为你的实际名称和事实。
 
 ```sh
 python -B scripts/journey.py list
-python -B scripts/journey.py auto-record --project algebra --node matrix --kind practice --note "独立写出 2x2 矩阵乘法，符号需复核" --error-category "符号/计算粗心" --error-symptom "行列下标乘加时正负号写反" --error-tip "按行点乘列后单独复查每一项符号"
-python -B scripts/journey.py error algebra list
-python -B scripts/journey.py error algebra status <error_id> resolved --note "独立复测两题全对"
+python -B scripts/journey.py create ../my-plan.json
+python -B scripts/journey.py auto-record --project algebra --node vector --kind practice --note "练习向量相加，仍需看提示"
+python -B scripts/journey.py error list algebra
+python -B scripts/journey.py report week --id algebra
+python -B scripts/journey.py report months --id algebra
+python -B scripts/journey.py brief algebra
+python -B scripts/journey.py export algebra md
+python -B scripts/journey.py export algebra json
+python -B scripts/journey.py export algebra mermaid
 python -B scripts/journey.py dashboard --open
-python -B scripts/auto_sync.py --dry-run
-python -B scripts/import_clipboard.py --file summary.txt
 ```
 
-更多命令细节见 [references/guide.md](references/guide.md) 与 [references/sync.md](references/sync.md)。
+`brief`、`report` 和 `export` 输出带时间戳的文件。更多命令、测评和数据字段见 [操作与数据约定](references/guide.md)。
 
-## 数据安全与源码分离
+## 可选同步
 
-数据目录解析优先级：`--data` > `LEARNING_JOURNEY_DATA` > `~/.learning-journey/data-dir.txt` > `~/learning-data`。脚本强制拒绝将数据目录放入源码仓库内部，`.gitignore` 采用严格白名单机制，避免误提交个人数据或私有对话链接。
-
-## 自动化测试
+安装技能不会开启后台扫描。只需查看进度时，使用本地记录即可。网页对话需要已授权的宿主工具、导出文件或桥接，单独安装技能无法读取账号。按 [同步说明](references/sync.md) 选择一种方式，避免同一来源被多套规则重复处理。
 
 ```sh
-python -B -S -m unittest discover -s tests -v
+python -B scripts/auto_sync.py --init-config
+python -B scripts/auto_sync.py --dry-run
+python -B scripts/auto_sync.py --status
 ```
 
-采用 [MIT License](LICENSE)。
+首次初始化只配置私有收件箱。可参考 [来源模板](templates/sync-sources.example.json) 修改数据目录下的 `sync/sources.json`。确认路径和识别范围后，按需运行 `python -B scripts/auto_sync.py`。在 Windows 上可以使用随附的 `scripts/setup_schedule.ps1` 查看或配置本机任务，详细步骤见同步说明。
 
+## 目录与维护
 
-## 每晚 22:30 自动同步（可选，默认不启用）
+- `SKILL.md` 和 `agents/` 提供技能入口。
+- `scripts/` 负责命令、事件校验、进度计算、导入与展示。
+- `assets/` 保存 HTML 模板、样式和浏览器脚本。此处的模板没有个人数据。
+- `templates/`、`references/`、`adapters/`、`examples/` 分别提供模板、指南、平台规则和虚构示例。
+- `tests/` 是标准库自动化测试。在根目录运行 `python -B -S -m unittest discover -s tests -v`。
 
-是的，这个功能真实存在：`scripts/setup_schedule.ps1` 创建 Windows 计划任务 `LearningJourneyNightlySync`，默认每天 **22:30** 运行 `scripts/auto_sync.py` 做增量同步并刷新 dashboard。
+数据目录按 `--data`、环境变量 `LEARNING_JOURNEY_DATA`、`~/.learning-journey/data-dir.txt` 中的单行绝对路径、`~/learning-data` 的顺序选择。代码和数据目录不能相互包含。
 
-- 增量去重：按内容指纹去重，重复运行不会重复入库。
-- 失败安全：同步失败保留上次游标，不破坏历史记录。
-- 双来源：本地 CLI 日志/目录 + 网页大模型对话收件箱（配置在个人 `learning-data/sync/sources.json`，不入开源仓库）。
-- 随时可查/可卸：`-Status` 查看状态，`-Uninstall` 移除任务，历史数据不受影响。
-- 不会擅自启用：新用户需先告知学科/教材/范围，再手动运行一次 setup 脚本启用。
+`projects/<项目ID>/` 保存连续编号的原始事件。写入使用临时文件和原子替换，历史按新编号追加。`sync/` 是私人配置和同步位置，`exports/` 保存导出，`dashboard.html` 可以重建。定期在停止写入后备份整个数据目录。恢复到空目录，先运行 `validate`，通过后再运行 `dashboard`。请勿把个人快照、对话、凭据或备份提交到仓库。
 
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\setup_schedule.ps1 -Time "22:30"
-```
-
-## 功能总览
-
-| 功能 | 说明 |
-|---|---|
-| 三层知识树 | 学科 → 章节 → 知识点，已学进度与真实掌握度分开统计，未测不虚报 |
-| 考点清单与公式 | content_outline / formulas 自动抓取，离线公式排版，可复制 LaTeX，无 CDN |
-| 错题解剖舱 | 6 大错因分类、避坑口诀、活跃→改善中→已脱敏流转、一键纠错提示词 |
-| 可视化报告 | 近 30 天节奏图、「学了 vs 真会了」双柱对比、周期成长卡、原生 SVG |
-| 多平台接入 | Codex / Claude Code / Antigravity / Gemini / Cursor / Windsurf 本地脚本；ChatGPT / DeepSeek / Claude / Kimi / 豆包剪贴板一键入库 |
-| 无感存档 | 本地学完自动存档 + 每晚 22:30 可选定时同步 + 剪贴板兜底 |
-| 隐私分离 | 个人数据只在本地 learning-data，开源仓库只有虚构示例；零第三方依赖、离线单文件 dashboard |
-
+[MIT 许可证](LICENSE)
