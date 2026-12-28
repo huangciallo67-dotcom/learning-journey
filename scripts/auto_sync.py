@@ -1,5 +1,6 @@
 """Nightly scheduled & on-demand incremental sync across local CLI logs and web LLM bridges."""
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -15,12 +16,11 @@ from extractor import (
     extract_from_messages,
     extract_record,
     is_duplicate,
+    match_node,
+    content_hash,
     remember_fingerprint,
 )
 from ledger import append, atomic, encode, load, projects, read
-
-SKILL_DIR = Path(__file__).resolve().parents[1]
-
 
 def sync_state_path(root):
     return Path(root) / "sync" / "last-sync.json"
@@ -63,10 +63,16 @@ def _load_checkpoint(root, source_name):
     p = _checkpoint_path(root, source_name)
     if not p.is_file():
         return {"cursor": "", "last_mtime": 0.0, "seen_files": {}, "updated": ""}
-    try:
-        return read(p)
-    except (OSError, ValueError):
-        return {"cursor": "", "last_mtime": 0.0, "seen_files": {}, "updated": ""}
+    checkpoint = read(p)
+    if not isinstance(checkpoint, dict) or not isinstance(checkpoint.get("seen_files", {}), dict):
+        raise ValueError("同步位置文件损坏，请核对备份，未覆盖原文件")
+    positions = checkpoint.get("positions", {})
+    if not isinstance(positions, dict) or not all(
+        isinstance(v, list) and len(v) == 2 and type(v[0]) is int and v[0] >= 0 and isinstance(v[1], str)
+        for v in positions.values()
+    ):
+        raise ValueError("日志起点格式异常，保留原文件")
+    return checkpoint
 
 
 def _save_checkpoint(root, source_name, ckpt):
@@ -74,159 +80,263 @@ def _save_checkpoint(root, source_name, ckpt):
     atomic(_checkpoint_path(root, source_name), encode(ckpt), replace=True)
 
 
-def _read_jsonl_messages(path):
-    """Extract user/assistant text messages from standard JSONL agent logs."""
-    msgs = []
-    text = ""
+def acknowledge_markdown_sources(root, project_id, max_age_sec=600, *, note="", node_id=None):
+    """Acknowledge one identifiable entry, never every recent change in a file."""
+    import time
+
+    if not note:
+        return 0
+    cfg = load_sources_config(root) or {}
+    tag_pattern = r"\b(?:day\s*\d+|L\d+-\d+)\b|第\s*[一二三四五六七八九十\d]+\s*[课节讲]"
+    tags = {s.casefold().replace(" ", "") for s in re.findall(tag_pattern, note, re.I)}
+    acknowledged = 0
+    for src in cfg.get("sources", []):
+        if not src.get("enabled", True) or src.get("type") != "local" or src.get("project") != project_id:
+            continue
+        split_mode = src.get("split_mode")
+        if split_mode not in ("headings", "table_rows") or not src.get("path"):
+            continue
+        target = _source_path(root, src["path"])
+        if not target.is_file():
+            continue
+        if max_age_sec is not None and time.time() - target.stat().st_mtime > max_age_sec:
+            continue
+        name = src["name"]
+        ckpt = _load_checkpoint(root, name)
+        if not ckpt.get("updated"):
+            continue
+        seen = set(ckpt.get("seen_blocks", []))
+        matches = []
+        project = load(root, project_id)
+        target_node = node_id or (match_node(note, project) or {}).get("id")
+        for block in _split_markdown_blocks(target.read_text(encoding="utf-8-sig"), split_mode):
+            bh = _block_hash(str(target), block)
+            if bh in seen:
+                continue
+            block_tags = {s.casefold().replace(" ", "") for s in re.findall(tag_pattern, block, re.I)}
+            node = match_node(block, project)
+            if note.strip() in block or (tags & block_tags and node and node["id"] == target_node):
+                matches.append(bh)
+        if len(matches) == 1:
+            # Leave the file timestamp unchanged: another row may still need importing.
+            _save_checkpoint(root, name, {**ckpt, "seen_blocks": sorted(seen | set(matches))})
+            acknowledged += 1
+    return acknowledged
+
+
+def _log_message(obj, key):
+    """Only visible text, never tool output, reasoning or temporary progress."""
+    if not isinstance(obj, dict):
+        return None
+    payload = obj.get("payload") or obj.get("message") or obj
+    if not isinstance(payload, dict):
+        return None
+    role = str(payload.get("role") or obj.get("role") or "").lower()
+    if role not in ("user", "assistant"):
+        return None
+    if payload.get("type") not in (None, "user", "assistant", "message", "text"):
+        return None
+    if payload.get("phase") not in (None, "final_answer", "final"):
+        return None
+    content = payload.get("content") or payload.get("text")
+    if isinstance(content, list):
+        content = "\n".join(
+            part if isinstance(part, str) else part["text"]
+            for part in content if isinstance(part, str) or (
+                isinstance(part, dict) and part.get("type") in ("input_text", "output_text", "text")
+                and isinstance(part.get("text"), str)
+            )
+        )
+    if not isinstance(content, str) or not content.strip():
+        return None
+    return dict(id=str(obj.get("id") or obj.get("uuid") or payload.get("id") or key), role=role,
+                timestamp=str(obj.get("timestamp") or obj.get("created_at") or ""), text=content.strip())
+
+
+def _position(file, offset):
+    """Identify a byte boundary even after the log was truncated or replaced."""
+    file.seek(max(0, offset - 128))
+    tail = file.read(min(offset, 128))
+    return [offset, hashlib.sha256(tail).hexdigest()[:24]]
+
+
+def _read_jsonl_messages(path, position=None, *, baseline=False, cutoff=0):
+    """Read only appended records. Save the byte boundary after a complete message."""
     if path.suffix == ".zst":
-        # Optional stdlib-only check for zstd binary on PATH; skip gracefully if absent
-        zstd_bin = shutil.which("zstd")
-        if not zstd_bin:
-            return []
-        proc = subprocess.run([zstd_bin, "-dc", str(path)], capture_output=True, text=True, encoding="utf-8", errors="ignore", timeout=15)
-        if proc.returncode != 0:
-            return []
-        text = proc.stdout
+        import io
+        zstd = shutil.which("zstd")
+        if not zstd:
+            raise ValueError("无法读取压缩日志，请改用未压缩的 JSONL 文件")
+        result = subprocess.run([zstd, "-dc", str(path)], capture_output=True, check=True, timeout=15)
+        stream = io.BytesIO(result.stdout)
     else:
-        text = path.read_text(encoding="utf-8-sig", errors="ignore")
+        stream = path.open("rb")
+    messages = []
+    with stream:
+        size = stream.seek(0, os.SEEK_END)
+        if baseline:
+            return [], _position(stream, size)
+        start = 0
+        if position and position[0] <= size and _position(stream, position[0]) == position:
+            start = position[0]
+            cutoff = 0
+        stream.seek(start)
+        while True:
+            offset = stream.tell()
+            line = stream.readline()
+            if not line:
+                break
+            if not line.strip():
+                continue
+            try:
+                item = json.loads(line.decode("utf-8-sig"))
+            except (UnicodeError, ValueError) as exc:
+                if not line.endswith(b"\n"):
+                    break  # A writer has not finished the last line yet.
+                raise ValueError(f"日志在字节 {offset} 处格式异常，保留原读取位置") from exc
+            msg = _log_message(item, f"{path.name}:{offset}")
+            if not msg:
+                continue
+            # Old v2 checkpoints only stored a file mtime. Do not replay their history.
+            if cutoff:
+                try:
+                    if datetime.fromisoformat(msg["timestamp"]).timestamp() <= cutoff:
+                        continue
+                except (ValueError, OverflowError):
+                    continue
+            messages.append(msg)
+        return messages, _position(stream, offset)
 
-    for idx, line in enumerate(text.splitlines(), 1):
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            obj = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(obj, dict):
-            continue
-        # Support common Codex / Claude / generic JSONL shapes — strictly user/assistant messages only
-        payload = obj.get("payload") if isinstance(obj.get("payload"), dict) else {}
-        role = obj.get("role") or payload.get("role") or ""
-        if role and str(role).lower() not in ("user", "assistant"):
-            continue
-        ev_type = str(obj.get("type") or "").lower()
-        if ev_type in ("function_call", "function_call_output", "tool_use", "tool_result", "reasoning", "system", "session_meta", "turn_context"):
-            continue
-        ts = obj.get("timestamp") or obj.get("created_at") or ""
-        mid = obj.get("id") or obj.get("uuid") or f"{path.name}:{idx}"
-        content = obj.get("text") or obj.get("content") or payload.get("content")
-        if isinstance(content, list):
-            parts = []
-            for block in content:
-                if isinstance(block, dict):
-                    btype = str(block.get("type") or "").lower()
-                    if btype in ("input_text", "output_text", "text", "") and isinstance(block.get("text"), str):
-                        parts.append(block["text"])
-                elif isinstance(block, str):
-                    parts.append(block)
-            content = "\n".join(parts)
-        if isinstance(content, str) and content.strip():
-            msgs.append(dict(id=str(mid), timestamp=str(ts), role=str(role or "user"), text=content.strip()))
-    return msgs
+
+def _split_markdown_blocks(raw_text, split_mode="default"):
+    """Split a Markdown study log into incremental units by default markers, ## headings, or table rows."""
+    if split_mode == "headings":
+        parts = re.split(r"(?m)(?=^##\s+)", raw_text or "")
+        return [p.strip() for p in parts if p.strip().startswith("## ")]
+    if split_mode == "table_rows":
+        rows = []
+        in_table = False
+        for line in (raw_text or "").splitlines():
+            s = line.strip()
+            if s.startswith("|") and s.endswith("|"):
+                cells = [c.strip() for c in s.strip("|").split("|")]
+                if all(re.fullmatch(r":?-{2,}:?", c or "") for c in cells):
+                    in_table = True
+                    continue
+                if in_table and any(cells):
+                    rows.append(" | ".join(c for c in cells if c))
+            else:
+                in_table = False
+        return rows
+    return [b.strip() for b in re.split(r"(?m)(?=^【学习小结】)|(?:\r?\n-{3,}\r?\n)", raw_text or "") if b.strip()]
 
 
-def _scan_local_source(root, src, all_projects, ckpt):
-    """Source A: scan local CLI agent session logs or learning notes directories."""
-    raw_dir = src.get("path")
-    if not raw_dir:
+def _block_hash(file_key, block_text):
+    norm = re.sub(r"\s+", " ", (block_text or "").strip())
+    return hashlib.sha256(f"{file_key}|{norm}".encode("utf-8")).hexdigest()[:24]
+
+
+def _source_path(root, raw):
+    path = Path(os.path.expandvars(raw)).expanduser()
+    return (path if path.is_absolute() else Path(root) / path).resolve()
+
+
+def _message_list(obj):
+    rows = obj.get("messages") if isinstance(obj, dict) else obj
+    if not isinstance(rows, list) or not all(isinstance(x, dict) for x in rows):
+        raise ValueError("对话文件应包含消息数组，保留上次读取位置")
+    return rows
+
+
+def _scan_local_source(root, src, all_projects, ckpt, reserved=()):
+    """Read appended log lines or previously unseen note blocks, once per source."""
+    if not src.get("path"):
         raise ValueError("本地来源缺少 path 配置")
-    folder = Path(os.path.expandvars(raw_dir)).expanduser().resolve()
+    folder = _source_path(root, src["path"])
     if not folder.exists():
-        return [], ckpt, f"目录不存在（已跳过）：{folder}"
-
+        return [], ckpt, "等待本地文件或目录"
     patterns = src.get("glob") or ["*.md", "*.txt", "*.jsonl", "*.json"]
     if isinstance(patterns, str):
         patterns = [patterns]
-    max_files = int(src.get("max_files", 50))
-    seen_files = dict(ckpt.get("seen_files", {}))
-    files = []
-    for pat in patterns:
-        files.extend(folder.rglob(pat) if src.get("recursive", True) else folder.glob(pat))
-    files = sorted({f for f in files if f.is_file()}, key=lambda f: f.stat().st_mtime)
-    if len(files) > max_files:
-        files = files[-max_files:]
+    limit = max(1, int(src.get("max_files", 50)))
+    seen = dict(ckpt.get("seen_files", {}))
+    blocks = set(ckpt.get("seen_blocks") or [])
+    positions = dict(ckpt.get("positions", {}))
+    split_mode = src.get("split_mode", "default")
+    if folder.is_file():
+        files = [folder]
+    else:
+        glob = folder.rglob if src.get("recursive", True) else folder.glob
+        files = {f for pat in patterns for f in glob(pat)
+                 if f.is_file() and f.resolve().is_relative_to(folder) and f.resolve() not in reserved}
+        files = sorted(files, key=lambda f: (f.stat().st_mtime, str(f)))
+    baseline = bool(src.get("start_from_now") and not ckpt.get("updated"))
+    if baseline:
+        files = files[-limit:]
+    else:
+        # Apply the file limit to changes, so busy files cannot starve the queue.
+        files = [f for f in files if (str(f) not in seen or f.stat().st_mtime != seen[str(f)]
+                 or (str(f) in positions and f.suffix == ".jsonl" and f.stat().st_size != positions[str(f)][0]))][:limit]
 
-    candidates = []
-    new_seen = dict(seen_files)
-    latest_mtime = float(ckpt.get("last_mtime", 0.0))
     mode = src.get("mode", "smart")
     platform = src.get("platform", "local")
     explicit_proj = src.get("project")
-    include_keywords = [k.casefold() for k in (src.get("include_keywords") or []) if isinstance(k, str) and k.strip()]
-
-    # If start_from_now is enabled and this source has never run before, seed cursor to existing files without bulk-importing history
-    if src.get("start_from_now") and not ckpt.get("updated"):
-        for f in files:
-            mt = f.stat().st_mtime
-            new_seen[str(f)] = mt
-            if mt > latest_mtime:
-                latest_mtime = mt
-        return [], {**ckpt, "last_mtime": latest_mtime, "seen_files": new_seen}, f"已初始化增量起点（基准 {len(files)} 个历史文件，后续仅增量收割新学习会话）"
-
+    keywords = [k.casefold() for k in (src.get("include_keywords") or []) if isinstance(k, str) and k.strip()]
+    since = ckpt.get("since") or (ckpt.get("updated") if src.get("start_from_now") else "")
+    if baseline:
+        since = datetime.now().astimezone().isoformat()
+    candidates = []
     for f in files:
-        st = f.stat()
         key = str(f)
-        prev_mtime = float(seen_files.get(key, 0.0))
-        if st.st_mtime <= prev_mtime:
+        modified = f.stat().st_mtime
+        previous = seen.get(key)
+        if previous is None and since and modified < datetime.fromisoformat(since).timestamp() and not baseline:
+            seen[key] = modified
             continue
         if f.suffix in (".jsonl", ".zst"):
-            msgs = _read_jsonl_messages(f)
-            if include_keywords:
-                joined = "\n".join(m["text"] for m in msgs[:40]).casefold()
-                if not any(kw in joined for kw in include_keywords):
-                    new_seen[key] = st.st_mtime
-                    continue
-            recs = extract_from_messages(
-                msgs,
-                all_projects,
-                explicit_project=explicit_proj,
-                mode=mode,
-                platform=platform,
-                capture_mode="nightly_sync",
-            )
-            candidates.extend(recs)
+            cutoff = previous or 0
+            messages, positions[key] = _read_jsonl_messages(
+                f, positions.get(key), baseline=baseline, cutoff=cutoff if src.get("start_from_now") else 0)
         elif f.suffix == ".json":
-            try:
-                obj = read(f)
-            except (OSError, ValueError):
-                continue
-            msgs = obj if isinstance(obj, list) else obj.get("messages", []) if isinstance(obj, dict) else []
-            recs = extract_from_messages(
-                msgs,
-                all_projects,
-                explicit_project=explicit_proj,
-                mode=mode,
-                platform=platform,
-                capture_mode="nightly_sync",
-            )
-            candidates.extend(recs)
+            messages = []
+            for message in _message_list(read(f)):
+                bh = _block_hash(key, json.dumps(message, ensure_ascii=False, sort_keys=True))
+                if bh not in blocks:
+                    messages.append(message)
+                    blocks.add(bh)
         else:
-            raw_text = f.read_text(encoding="utf-8-sig", errors="ignore")
-            if include_keywords and not any(kw in raw_text.casefold() for kw in include_keywords):
-                new_seen[key] = st.st_mtime
-                continue
-            # Split markdown/text by 【学习小结】 or horizontal rules if multiple blocks exist
-            blocks = re.split(r"(?=【学习小结】)|(?:\r?\n-{3,}\r?\n)", raw_text)
-            for b_idx, block in enumerate(blocks, 1):
-                rec = extract_record(
-                    block,
-                    all_projects,
-                    explicit_project=explicit_proj,
-                    mode=mode,
-                    platform=platform,
-                    capture_mode="nightly_sync",
-                    external_id=f"{f.name}#{b_idx}:{int(st.st_mtime)}",
+            raw = f.read_text(encoding="utf-8-sig")
+            for block in _split_markdown_blocks(raw, split_mode):
+                bh = _block_hash(key, block)
+                if bh in blocks:
+                    continue
+                blocks.add(bh)
+                if baseline or (keywords and not any(k in block.casefold() for k in keywords)):
+                    continue
+                record = extract_record(
+                    block, all_projects, explicit_project=explicit_proj, mode=mode, platform=platform,
+                    capture_mode="nightly_sync", external_id=f"note:{bh}",
+                    allow_code_paths=split_mode in ("headings", "table_rows") and bool(explicit_proj),
                 )
-                if rec:
-                    rec["raw_text"] = block
-                    candidates.append(rec)
-        new_seen[key] = st.st_mtime
-        if st.st_mtime > latest_mtime:
-            latest_mtime = st.st_mtime
+                if record:
+                    record.update(raw_text=block, external_id=record["source_id"])
+                    candidates.append(record)
+            seen[key] = modified
+            continue
+        if not baseline:
+            if keywords:
+                messages = [m for m in messages if any(k in str(m.get("text") or m.get("content") or "").casefold()
+                                                       for k in keywords)]
+            candidates.extend(extract_from_messages(
+                messages, all_projects, explicit_project=explicit_proj, mode=mode,
+                platform=platform, capture_mode="nightly_sync",
+            ))
+        seen[key] = modified
 
-    new_ckpt = {**ckpt, "last_mtime": latest_mtime, "seen_files": new_seen}
-    return candidates, new_ckpt, f"已扫描 {len(files)} 个文件"
+    new_ckpt = {**ckpt, "last_mtime": max(seen.values(), default=0.0), "seen_files": seen,
+                "positions": positions, "seen_blocks": sorted(blocks), "since": since or ""}
+    action = "已初始化增量起点" if baseline else "已检查变动"
+    return candidates, new_ckpt, f"{action} {len(files)} 个文件"
 
 
 def _scan_web_source(root, src, all_projects, ckpt):
@@ -248,14 +358,11 @@ def _scan_web_source(root, src, all_projects, ckpt):
     if bridge == "inbox_file":
         path_str = src.get("inbox_file")
         if not path_str:
-            return [], ckpt, "未配置 inbox_file，跳过"
-        p = Path(os.path.expandvars(path_str)).expanduser()
-        if not p.is_absolute():
-            p = (Path(root) / p).resolve()
+            raise ValueError("网页来源缺少 inbox_file")
+        p = _source_path(root, path_str)
         if not p.is_file():
             return [], ckpt, f"待导入文件尚未生成：{p.name}"
-        obj = read(p)
-        msgs = obj if isinstance(obj, list) else obj.get("messages", [])
+        msgs = _message_list(read(p))
     elif bridge == "command":
         cmd = src.get("command")
         if not isinstance(cmd, list) or not cmd:
@@ -265,7 +372,7 @@ def _scan_web_source(root, src, all_projects, ckpt):
         if proc.returncode != 0:
             raise RuntimeError(f"浏览器桥接命令返回非零状态：{proc.stderr.strip()[:160]}")
         data = json.loads(proc.stdout or "[]")
-        msgs = data if isinstance(data, list) else data.get("messages", [])
+        msgs = _message_list(data)
     elif bridge == "cdp_check":
         port = int(src.get("cdp_port", 9222))
         url = f"http://127.0.0.1:{port}/json"
@@ -285,11 +392,11 @@ def _scan_web_source(root, src, all_projects, ckpt):
 
     # Filter messages strictly AFTER cursor (if cursor present in stream)
     if cursor and msgs:
-        ids = [str(m.get("id", "")) for m in msgs if isinstance(m, dict)]
+        ids = [str(m.get("id") or m.get("message_id") or "") for m in msgs]
         if cursor in ids:
             pos = ids.index(cursor)
             msgs = msgs[pos + 1 :]
-        elif src.get("strict_cursor", False):
+        elif src.get("strict_cursor", bridge == "inbox_file"):
             raise RuntimeError("未在返回消息中找到上次游标，保留原游标防止漏读")
 
     candidates = extract_from_messages(
@@ -302,7 +409,7 @@ def _scan_web_source(root, src, all_projects, ckpt):
     )
     new_cursor = cursor
     if msgs:
-        last_id = msgs[-1].get("id")
+        last_id = msgs[-1].get("id") or msgs[-1].get("message_id")
         if last_id:
             new_cursor = str(last_id)
     return candidates, {**ckpt, "cursor": new_cursor}, f"检查 {len(msgs)} 条新增消息"
@@ -313,18 +420,15 @@ def load_sources_config(root):
     if not cfg_path.is_file():
         return None
     data = read(cfg_path)
-    if not isinstance(data, dict) or not isinstance(data.get("sources"), list):
+    if (not isinstance(data, dict) or not isinstance(data.get("sources"), list)
+            or not all(isinstance(s, dict) and isinstance(s.get("name"), str) for s in data["sources"])):
         raise ValueError("sync/sources.json 格式无效，需要包含 sources 数组")
     return data
 
 
-def init_default_config(root):
-    cfg_path = Path(root) / "sync" / "sources.json"
+def _default_config(root):
     inbox_dir = Path(root) / "sync" / "inbox"
-    inbox_dir.mkdir(parents=True, exist_ok=True)
-    if cfg_path.exists():
-        return cfg_path
-    default_cfg = {
+    return {
         "version": 1,
         "schedule_time": "22:30",
         "sources": [
@@ -340,136 +444,138 @@ def init_default_config(root):
             }
         ],
     }
-    atomic(cfg_path, encode(default_cfg), replace=False)
+
+
+def init_default_config(root):
+    cfg_path = Path(root) / "sync" / "sources.json"
+    (cfg_path.parent / "inbox").mkdir(parents=True, exist_ok=True)
+    if cfg_path.exists():
+        return cfg_path
+    atomic(cfg_path, encode(_default_config(root)), replace=False)
     return cfg_path
 
 
 def run_sync(root, source_filter=None, dry_run=False):
-    """Execute incremental sync across all enabled sources with strict deduplication & safe cursors."""
+    """Scan the configured sources. Never move a cursor past a failed import."""
     from views import dashboard
 
     root = Path(root).resolve()
     cfg = load_sources_config(root)
     if cfg is None:
-        init_default_config(root)
-        cfg = load_sources_config(root)
+        if dry_run:
+            cfg = _default_config(root)
+        else:
+            init_default_config(root)
+            cfg = load_sources_config(root)
 
-    all_projects = projects(root)
-    proj_by_id = {p["id"]: p for p in all_projects}
-
-    total_added = 0
-    total_skipped = 0
-    total_errors_added = 0
-    source_reports = []
-    any_failed = False
-
-    for src in cfg.get("sources", []):
-        name = src.get("name") or "unnamed"
-        if not src.get("enabled", True):
-            continue
+    # A file bound to a web project must not also run through the generic inbox.
+    reserved = {_source_path(root, s["inbox_file"]) for s in cfg["sources"]
+                if s.get("type") == "web" and s.get("inbox_file")}
+    active = [s for s in cfg["sources"] if s.get("enabled", True)]
+    paths = [_checkpoint_path(root, s.get("name", "")) for s in active]
+    if any(not s.get("name") for s in active) or len(set(paths)) != len(paths):
+        raise ValueError("同步来源名称为空或重名，请为每个来源指定唯一名称")
+    if source_filter and not any(s["name"] == source_filter for s in active):
+        raise ValueError("没有找到该名称的已启用来源")
+    by_id = {p["id"]: p for p in projects(root)}
+    reports = []
+    batch = set()
+    pending = []
+    for src in active:
+        name = src["name"]
         if source_filter and name != source_filter:
             continue
-        ckpt = _load_checkpoint(root, name)
+        result = dict(name=name, type=src.get("type"), platform=src.get("platform", ""),
+                      status="ok", added=0, skipped=0, errors_added=0, detail="")
+        reports.append(result)
         try:
+            if src.get("mode", "smart") not in {"smart", "marked"}:
+                raise ValueError("未知识别方式，需选择 smart 或 marked")
+            if src.get("project") and src["project"] not in by_id:
+                raise ValueError("找不到来源绑定的项目，未移动读取位置")
+            ckpt = _load_checkpoint(root, name)
+            all_projects = list(by_id.values())
             if src.get("type") == "local":
-                candidates, new_ckpt, detail = _scan_local_source(root, src, all_projects, ckpt)
+                candidates, new_ckpt, detail = _scan_local_source(root, src, all_projects, ckpt, reserved)
             elif src.get("type") == "web":
+                if dry_run and src.get("bridge_type") in {"command", "cdp_check"}:
+                    result.update(status="waiting", detail="试运行不启动外部桥接")
+                    continue
                 candidates, new_ckpt, detail = _scan_web_source(root, src, all_projects, ckpt)
             else:
                 raise ValueError(f"未知来源类型：{src.get('type')}")
+            result["detail"] = detail
+            if new_ckpt is ckpt:
+                # A missing file or a connectivity check is not a completed read.
+                result["status"] = "waiting"
+                continue
 
-            src_added, src_skipped, src_errs = 0, 0, 0
-            for rec in candidates:
-                proj = proj_by_id.get(rec["project_id"])
-                if not proj:
+            # Sources may export messages newest-first.
+            for rec in sorted(candidates, key=lambda item: item["date"]):
+                pid = rec["project_id"]
+                proj = by_id[pid]
+                raw = rec.get("raw_text") or rec["note"]
+                key = content_hash(pid, raw)
+                sid = rec.get("source_id")
+                if key in batch or (pid, sid) in batch or is_duplicate(
+                    root, proj, raw, external_id=rec.get("external_id"), source_id=sid
+                ):
+                    result["skipped"] += 1
                     continue
-                raw_text = rec.get("raw_text") or rec["note"]
-                if is_duplicate(root, proj, raw_text, external_id=rec.get("external_id")):
-                    src_skipped += 1
-                    continue
+                if proj["paused"]:
+                    raise ValueError("学习项目已暂停，恢复后可从原位置继续")
                 if not dry_run:
-                    updated = append(
-                        root,
-                        rec["project_id"],
-                        rec["kind"],
-                        rec["note"],
-                        day=rec["date"],
-                        source_id=rec["source_id"],
-                        **rec["fields"],
-                    )
-                    proj_by_id[rec["project_id"]] = updated
-                    remember_fingerprint(
-                        root,
-                        rec["project_id"],
-                        raw_text,
-                        external_id=rec.get("external_id"),
-                        seq=len(updated["history"]),
-                    )
-                src_added += 1
-                src_errs += rec.get("errors_count", 0)
+                    updated = append(root, pid, rec["kind"], rec["note"], day=rec["date"],
+                                     source_id=sid, **rec["fields"])
+                    by_id[pid] = updated
+                result["added"] += 1
+                result["errors_added"] += rec.get("errors_count", 0)
+                batch.update((key, (pid, sid)))
+                if not dry_run:
+                    remember_fingerprint(root, pid, raw, external_id=rec.get("external_id"),
+                                         seq=len(updated["history"]))
+            pending.append((result, new_ckpt))
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, TypeError, KeyError) as exc:
+            # Already appended records stay visible and idempotent when the source retries.
+            result.update(status="deferred", detail=str(exc))
 
-            # Rebuild dashboard BEFORE advancing checkpoint so a failure preserves cursor!
-            if not dry_run:
-                if src_added > 0:
-                    all_projects = projects(root)
-                    dashboard(root, all_projects)
-                _save_checkpoint(root, name, new_ckpt)
+    def summarize():
+        failed = sum(r["status"] == "deferred" for r in reports)
+        waiting = sum(r["status"] == "waiting" for r in reports)
+        status = "partial" if failed else "waiting" if waiting else "ok"
+        if failed and failed == len(reports):
+            status = "deferred"
+        counts = {k: sum(r[k] for r in reports) for k in ("added", "skipped", "errors_added")}
+        message = f"新增 {counts['added']} 条记录、{counts['errors_added']} 个易错点，跳过 {counts['skipped']} 条"
+        if waiting or failed:
+            message += f"，等待 {waiting} 个来源，未完成 {failed} 个来源"
+        return dict(status=status, **counts, message=message, sources=reports)
 
-            total_added += src_added
-            total_skipped += src_skipped
-            total_errors_added += src_errs
-            source_reports.append(
-                dict(
-                    name=name,
-                    type=src.get("type"),
-                    platform=src.get("platform", ""),
-                    status="ok",
-                    added=src_added,
-                    skipped=src_skipped,
-                    errors_added=src_errs,
-                    detail=detail,
-                )
-            )
-        except Exception as exc:
-            any_failed = True
-            # Cursor intentionally NOT saved on failure!
-            source_reports.append(
-                dict(
-                    name=name,
-                    type=src.get("type"),
-                    platform=src.get("platform", ""),
-                    status="deferred",
-                    added=0,
-                    skipped=0,
-                    errors_added=0,
-                    detail=str(exc),
-                )
-            )
+    if dry_run:
+        return dict(**summarize(), dry_run=True)
 
-    overall_status = "partial" if (any_failed and any(r["status"] == "ok" for r in source_reports)) else ("deferred" if any_failed else "ok")
-    summary_msg = f"新增 {total_added} 条记录、{total_errors_added} 条易错点，去重跳过 {total_skipped} 条"
-    if not dry_run:
-        record_sync_status(
-            root,
-            mode="nightly_sync",
-            status=overall_status,
-            added=total_added,
-            skipped=total_skipped,
-            errors_added=total_errors_added,
-            sources=source_reports,
-            message=summary_msg,
-        )
+    record_sync_status(root, mode="nightly_sync", **summarize())
+    try:
+        # One complete snapshot per run. A failed refresh must never advance any cursor.
         dashboard(root, projects(root))
-
-    return dict(
-        status=overall_status,
-        added=total_added,
-        skipped=total_skipped,
-        errors_added=total_errors_added,
-        message=summary_msg,
-        sources=source_reports,
-        dry_run=dry_run,
-    )
+    except (OSError, ValueError) as exc:
+        if not pending:
+            raise
+        for result, _ in pending:
+            result.update(status="deferred", detail=f"仪表盘未刷新，保留读取位置：{exc}")
+        record_sync_status(root, mode="nightly_sync", **summarize())
+    else:
+        checkpoint_error = False
+        for result, checkpoint in pending:
+            try:
+                _save_checkpoint(root, result["name"], checkpoint)
+            except (OSError, ValueError) as exc:
+                checkpoint_error = True
+                result.update(status="deferred", detail=f"无法保存读取位置：{exc}")
+        if checkpoint_error:
+            record_sync_status(root, mode="nightly_sync", **summarize())
+            dashboard(root, projects(root))
+    return dict(**summarize(), dry_run=False)
 
 
 def main(argv=None):
@@ -495,9 +601,11 @@ def main(argv=None):
 
     res = run_sync(root, source_filter=args.source, dry_run=args.dry_run)
     prefix = "[试运行] " if args.dry_run else ""
-    print(f"{prefix}同步完成（{res['status']}）：{res['message']}")
+    print(f"{prefix}同步结果（{res['status']}）：{res['message']}")
     for s in res["sources"]:
         print(f"  - {s['name']} [{s['status']}]：新增 {s['added']}，跳过 {s['skipped']} · {s['detail']}")
+    if res["status"] in {"deferred", "partial"}:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
