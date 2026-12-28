@@ -48,7 +48,12 @@ def import_text(root, text, project_id=None, node_id=None, platform="clipboard",
 
     target_proj = next(p for p in all_projects if p["id"] == rec["project_id"])
     if is_duplicate(root, target_proj, text):
-        return dict(status="duplicate", message=f"已跳过重复内容（{rec['project_name']} 内容指纹已存在）", record=rec)
+        dash_path = dashboard(root, all_projects)
+        if open_dashboard:
+            import webbrowser
+            webbrowser.open(dash_path.as_uri())
+        return dict(status="duplicate", message=f"已跳过重复内容（{rec['project_name']} 内容指纹已存在）",
+                    record=rec, dashboard=str(dash_path))
 
     updated = append(
         root,
