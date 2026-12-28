@@ -339,6 +339,7 @@ def replay(events):
         ch_name = node_obj.get("chapter") or node_obj["stage"]
         if eid in error_map:
             rec = error_map[eid]
+            check(rec["node"] == validated["node"], "易错点 ID 不可跨知识点复用")
             rec["repeat_count"] += 1
             rec["last_seen"] = event_day
             rec["chapter"] = ch_name
@@ -560,7 +561,8 @@ def replay(events):
             rec = error_map[eid]
             old_status = rec["status"]
             rec["status"] = new_status
-            rec["last_seen"] = e["date"]
+            if old_status != new_status:
+                rec["last_seen"] = e["date"]
             if e.get("tip"):
                 rec["tip"] = e["tip"].strip()
             for extra_k in ("trigger_case", "wrong_example", "correct_approach", "formula_latex"):
@@ -572,7 +574,7 @@ def replay(events):
             )
             if old_status != "resolved" and new_status == "resolved":
                 event_errors_resolved += 1
-            last = e["date"]
+            # Updating metadata is not a new study session.
         elif kind != "checkpoint":
             required(e, "node")
             check(e["node"] in states, "未知知识点")
@@ -740,6 +742,9 @@ def replay(events):
     for rec in error_map.values():
         errors_by_node.setdefault(rec["node"], []).append(rec)
 
+    # A current chapter can contain many topics. Only its next point is in focus.
+    current_node = next((n["id"] for n in states.values()
+                         if current and n[by] == current and not n["studied"]), None)
     nodes = []
     for n in states.values():
         node_errors = errors_by_node.get(n["id"], [])
@@ -747,7 +752,7 @@ def replay(events):
         has_improving_err = any(r["status"] == "improving" for r in node_errors)
         if n["studied"]:
             study_status = "completed"
-        elif n["_touched"] or (current and n[by] == current) or n["status"] in ("learning", "practiced", "needs_review"):
+        elif n["_touched"] or n["id"] == current_node or n["status"] in ("learning", "practiced", "needs_review"):
             study_status = "in_progress"
         else:
             study_status = "not_started"
@@ -828,8 +833,8 @@ def replay(events):
     studied_topics_done = sum(1 for n in nodes if n["study_status"] == "completed")
     available = [n for n in nodes if n["status"] != "mastered" and not n["blocked"]]
     focus = min(available, key=lambda n: (n["status"] != "needs_review", n["studied"]), default=None)
-    if current:
-        focus = next((n for n in nodes if n[by] == current and not n["studied"]), focus)
+    if current_node:
+        focus = next(n for n in nodes if n["id"] == current_node)
     if paused:
         task = "已暂停，准备好时再恢复。"
     elif not focus:
@@ -919,7 +924,7 @@ def projects(root):
     proj_dir = root / "projects"
     if not proj_dir.is_dir():
         return []
-    return [load(root, d.name) for d in sorted(proj_dir.glob("*")) if d.is_dir()]
+    return [load(root, d.name) for d in sorted(proj_dir.glob("*")) if d.is_dir() and d.suffix != ".lock"]
 
 
 def append(root, pid, kind, note, day=None, source_id=None, **fields):
