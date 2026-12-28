@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline'">
-<title>学习旅程 v2 · 本地智能学习仪表盘</title>
+<title>学习旅程 · 学习进度</title>
 <style>/*STYLE*/</style>
 </head>
 <body>
@@ -23,19 +23,16 @@
         <path d="M7 28 18 20l4 4 7-5 6 9Z" fill="#fff"/>
         <circle cx="24" cy="9" r="3" fill="#ffd280"/>
       </svg>
-      <span>学习旅程 <em class="ver">v2</em></span>
+      <span>学习旅程</span>
     </div>
     <nav aria-label="主导航">
       <a href="#home">总览</a>
-      <a href="#diagnostics">易错诊断舱</a>
+      <a href="#diagnostics">易错点</a>
       <a href="#report">学习报告</a>
-      <a href="#map">知识树与依赖图</a>
+      <a href="#map">知识地图</a>
       <a href="#history">学习记录</a>
     </nav>
-    <div class="sync-pill" id="sync-pill" title="最近一次自动存档或同步状态">
-      <i class="sync-dot" id="sync-dot"></i>
-      <span id="stamp">离线快照</span>
-    </div>
+    <select id="project-switch" aria-label="切换学科"></select>
   </div>
 </header>
 
@@ -44,9 +41,15 @@
   <section class="section-head">
     <div>
       <h1>学习总览 <span id="count" class="badge-count">0</span></h1>
-      <p class="muted">学习进度按已学完内容统计 · 真实掌握度只计独立验证（未测项绝不虚报）</p>
+      <p class="muted overview-note">蓝色表示已学进度，绿色表示经过验证的掌握进度。</p>
     </div>
-    <div class="sync-meta muted" id="sync-meta"></div>
+    <details class="sync-info" id="sync-info">
+      <summary class="sync-pill" id="sync-pill">
+        <i class="sync-dot" id="sync-dot"></i>
+        <span id="stamp"></span>
+      </summary>
+      <div class="sync-meta" id="sync-meta"></div>
+    </details>
   </section>
 
   <div id="cards" class="cards-grid"></div>
@@ -54,7 +57,7 @@
   <div id="workspace">
     <!-- Hero + Today's Top 3 Priority Review Tasks -->
     <div class="overview-split">
-      <section class="hero">
+      <section class="hero" id="resume" aria-labelledby="focus">
         <svg class="art" viewBox="0 0 640 268" preserveAspectRatio="xMaxYMax meet" aria-hidden="true">
           <defs>
             <linearGradient id="ridge" x2="1" y2="1"><stop stop-color="#8cc4b4"/><stop offset="1" stop-color="#3c8a7d"/></linearGradient>
@@ -72,7 +75,12 @@
           <div id="eyebrow"></div>
           <h2 id="focus"></h2>
           <p id="task"></p>
-          <p id="goal" class="goal-line"></p>
+          <div id="route" role="group" aria-label="章节进度，选择章节去查看知识点"></div>
+          <div id="recent" class="recent"></div>
+          <details id="goal-info" class="goal-line">
+            <summary>学习目标与范围</summary>
+            <p id="goal"></p>
+          </details>
           <div class="actions">
             <button class="solid" id="inspect">定位当前知识点 ↗</button>
             <button id="copy">复制续学简报</button>
@@ -83,8 +91,8 @@
       <aside class="panel priority-panel" aria-label="今日最优先复习">
         <div class="panel-head">
           <div>
-            <h2>今日最优先复习 Top 3</h2>
-            <span class="muted">按高频错因、薄弱复测、已学待测自动排序</span>
+            <h2>建议复习</h2>
+            <span class="muted">按错因、复测和待验证情况推荐，按需选择</span>
           </div>
           <div class="seg-mini" id="top3-scope">
             <button type="button" data-scope="project" aria-pressed="true">当前学科</button>
@@ -99,8 +107,8 @@
     <section class="panel cockpit" id="diagnostics">
       <div class="panel-head">
         <div>
-          <h2>个人薄弱点 & 易错点精细诊断舱</h2>
-          <span class="muted">跨学科错因聚合 · 高频/长期未脱敏自动标红 · 一键生成靶向纠错题</span>
+          <h2>易错点与复习建议</h2>
+          <span class="muted">按错因和状态筛选，选一道题复习。</span>
         </div>
         <div class="seg-mini" id="diag-scope">
           <button type="button" data-scope="project" aria-pressed="true">当前学科</button>
@@ -120,8 +128,8 @@
         </div>
         <div class="chart-card">
           <div class="chart-title">
-            <strong>薄弱点脱敏进度</strong>
-            <span class="muted">活跃 → 改善中 → 已复测脱敏</span>
+            <strong>易错点处理进度</strong>
+            <span class="muted">待复习 → 改善中 → 已解决</span>
           </div>
           <div id="error-donut-wrap" class="svg-box"></div>
         </div>
@@ -139,11 +147,12 @@
     <section class="panel" id="report">
       <div class="panel-head">
         <div>
-          <h2>可视化学习报告</h2>
+          <h2>学习报告</h2>
           <span id="report-range" class="muted"></span>
         </div>
-        <div class="seg" id="report-tabs" role="tablist" aria-label="报告周期切换">
-          <button type="button" data-period="week" aria-pressed="true">本周</button>
+        <div class="seg" id="report-tabs" role="group" aria-label="报告周期切换">
+          <button type="button" data-period="recent" aria-pressed="true">近 7 天</button>
+          <button type="button" data-period="week" aria-pressed="false">本周</button>
           <button type="button" data-period="month" aria-pressed="false">本月</button>
           <button type="button" data-period="all" aria-pressed="false">全部</button>
         </div>
@@ -155,19 +164,19 @@
       <div class="report-charts">
         <div class="chart-card">
           <div class="chart-title">
-            <strong>近 30 天学习节奏分布</strong>
+            <strong>近 30 天学习记录</strong>
             <div class="mini-legend">
-              <span><i class="swatch sw-learn"></i>新学</span>
+              <span><i class="swatch sw-learn"></i>阅读与学完</span>
               <span><i class="swatch sw-practice"></i>练习</span>
               <span><i class="swatch sw-quiz"></i>测验</span>
-              <span><i class="swatch sw-review"></i>错题复盘</span>
+              <span><i class="swatch sw-review"></i>错因标记</span>
             </div>
           </div>
           <div id="rhythm-wrap" class="svg-box"></div>
         </div>
         <div class="chart-card">
           <div class="chart-title">
-            <strong>各章节「学了 vs 真会了」双柱对比</strong>
+            <strong>各章节当前进度 · 选择章节查看详情</strong>
             <div class="mini-legend">
               <span><i class="swatch sw-studied"></i>已学完率</span>
               <span><i class="swatch sw-mastered"></i>真实掌握率</span>
@@ -182,10 +191,11 @@
     <section class="panel" id="map">
       <div class="panel-head">
         <div>
-          <h2>三层章节知识树 & 知识依赖图</h2>
-          <span class="muted">学科 → 章节 → 具体知识点 · 点击节点联动高亮与定位详情</span>
+          <h2>章节与知识点</h2>
+          <span class="muted">展开章节可查看考点、公式和测验记录。</span>
         </div>
         <div class="tree-tools">
+          <input id="topic-search" class="search" type="search" autocomplete="off" placeholder="搜章节、知识点或公式" aria-label="搜索章节、知识点或公式">
           <button type="button" id="expand-all">展开全部章节</button>
           <button type="button" id="collapse-all">折叠全部</button>
         </div>
@@ -197,7 +207,7 @@
 
       <div class="graph-block">
         <div class="chart-title">
-          <strong>知识前置依赖图（SVG）</strong>
+          <strong>知识依赖图</strong>
           <div id="legend" class="mini-legend"></div>
         </div>
         <div id="scroll" tabindex="0" aria-label="知识依赖图，可横向滚动">
@@ -212,14 +222,15 @@
     <section class="panel" id="history">
       <div class="panel-head">
         <div>
-          <h2>结构化学习记录时间线</h2>
-          <span class="muted">展示来源平台、存档方式、章节知识点、成绩与暴露错因</span>
+          <h2>学习记录</h2>
+          <span class="muted">按学习日期排列，可筛选来源和活动。</span>
         </div>
         <div class="timeline-controls">
           <div class="seg-mini" id="hist-scope">
             <button type="button" data-scope="project" aria-pressed="true">当前学科</button>
             <button type="button" data-scope="all" aria-pressed="false">全部学科</button>
           </div>
+          <input id="history-search" class="search" type="search" autocomplete="off" placeholder="搜日期、题号或记录" aria-label="搜索日期、题号或学习记录">
           <select id="platform-filter" aria-label="按来源平台筛选">
             <option value="">全部来源</option>
           </select>
@@ -238,7 +249,7 @@
     </section>
   </div>
 
-  <footer>学习旅程 v2 · 100% 本地离线单文件快照 · 纯原生内联 SVG 渲染</footer>
+  <footer>学习旅程 · 离线快照包含个人学习记录，分享前请核对内容。</footer>
 </main>
 
 <div id="toast" role="status" aria-live="polite"></div>
