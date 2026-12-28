@@ -1,17 +1,13 @@
 """Smart dual-mode learning extractor (marked summary + natural dialogue) with strict fingerprinting."""
 import hashlib
-import json
 import re
 from datetime import date, datetime
 from pathlib import Path
 
 from ledger import (
-    ERROR_CATEGORIES,
     atomic,
     classify_error_category,
     encode,
-    load,
-    projects,
     read,
 )
 
@@ -20,21 +16,23 @@ MARKER = "【学习小结】"
 _CHINESE_NUMS = {
     "一": 1, "二": 2, "三": 3, "四": 4, "五": 5,
     "六": 6, "七": 7, "八": 8, "九": 9, "十": 10,
-    "十一": 11, "十二": 12,
+    "十一": 11, "十二": 12, "两": 2,
 }
 
-_FINISH_RE = re.compile(
-    r"(学完了?|已完成|已学完|讲完了?|复习完了?|过完了?|掌握了这节|通过验收|完成学习)"
-)
+_FINISH_RE = re.compile(r"学完|复习完|完成学习|已完成(?:本节|本课|这[一节课章]|学习)|通过验收")
+_NEGATIVE_FINISH = re.compile(r"(?:没(?:有)?|未(?:能)?|不曾|并非|不算|不代表)\s*(?:全部|完全|真正|独立|能)?(?:学完|完成|复习完|通过验收)")
 _PROGRESS_RE = re.compile(
-    r"(?:前|完成|学完|已学完|复习完)\s*([一二三四五六七八九十\d]+)\s*(章|课|节|讲|单元)"
+    r"(?:学完|完成|复习完)(?:了)?\s*前\s*([一二两三四五六七八九十\d]+)\s*章"
+    r"|前\s*([一二两三四五六七八九十\d]+)\s*章\s*(?:内容)?(?:都|已经|已|全部|也|均|就|\s)*(?:学完|复习完|完成学习|已完成)"
 )
 _PRACTICE_RE = re.compile(
-    r"(练习|习题|例题|手算|刷题|写了?\d+道题?|批改|订正|实操练习|课后作业|演练|独立重写|独立写代码|自测题)"
+    r"(练习|习题|例题|手算|刷题|写了?\d+道题?|批改|订正|课后作业|演练|独立重写|独立写代码|自测题|完整打卡|已打卡|提交了?作业)"
 )
-_QUIZ_RE = re.compile(r"(测验|小测|自测|复测|独立验证|闭卷|考了|得分|满分|答对|随堂测)")
+_QUIZ_RE = re.compile(r"测验|小测|自测|复测|独立验证|闭卷|考了|得分|答对|随堂测")
+_PLAN_RE = re.compile(r"下一步|下次|明天|计划|准备(?:学|做|复习|完成)|我想|想要|目标是|争取|打算|将要|等待作答|待完成|待打卡|待练习")
+_REQUEST_RE = re.compile(r"^(?:请|能否|帮我|给我|假设|如果|例如|举例|示例|接下来请)|[?？]\s*$")
 _LEARNING_CONTEXT_RE = re.compile(
-    r"(学完|学习|复习|预习|讲完|习题|例题|练习|刷题|闭卷|自测|复测|测验|批改|订正|错题|易错|薄弱|课件|教材|第[一二三四五六七八九十\d]+[章课节组讲]|新手村|L00-\d+)"
+    r"(学完|学习|复习|预习|讲完|习题|例题|练习|刷题|闭卷|自测|复测|测验|批改|订正|错题|易错|薄弱|课件|教材|打卡|微课|复盘|选词|汉译英|词汇|小抄|巩固|阶段[一二三四五\d]|Day\s*\d+|第[一二三四五六七八九十\d]+[章课节组讲]|新手村|L00-\d+)"
 )
 _DEV_NOISE_RE = re.compile(
     r"(?:git\s+(?:status|diff|commit|push|pull)|unittest|pytest|\bnpm\b|\bpnpm\b|\bcargo\b|\bdocker\b|"
@@ -42,14 +40,21 @@ _DEV_NOISE_RE = re.compile(
     r"system\s*prompt|traceback|stack\s*trace|MCP\s*server|pull\s*request|CI/CD|endpoint|COM\s*查询|"
     r"[A-Za-z]:\\[^\s\"']+\.(?:py|ts|tsx|js|json|md|ps1|bat))"
 )
-_INDEPENDENT_RE = re.compile(r"(闭卷|独立完成|独立作答|独立验算|独立写出|脱离提示|无提示|独立验证|独立复测)")
-_ASSISTED_RE = re.compile(r"(提示下|AI\s*辅助|辅助完成|看答案|参考示范|需要提示|仍需提示|照着写)")
-_ERROR_TRIGGER_RE = re.compile(
-    r"(易错|错因|踩坑|错了|答错|失分|漏掉|漏了|遗漏|未单独讨论|混淆|粗心|符号|跳步|格式不规范|缺少.*过程|不会独立写|薄弱|仍需提示|复测|需要注意|问题在于|扣分)"
+_INDEPENDENT_RE = re.compile(r"闭卷|独立(?:测验|完成|作答|验算|写出|验证|复测)|脱离提示|无提示")
+_ASSISTED_RE = re.compile(
+    r"提示下|(?<!没)有提示|提示练习|AI\s*辅助|辅助完成|看(?:了|过)?(?:提示|答案|解析)|参考(?:了)?(?:示范|答案)|需要提示|仍需提示|照着写"
+    r"|(?:未|不|没|无法|不能|非|并非)(?:能|有|算|完全)?(?:独立|闭卷)|(?:使用|用了|依赖|借助|给了|提供了)(?:.{0,6})提示"
 )
-_SCORE_RATIO_RE = re.compile(r"(?:答对|得分|成绩|首轮|补测|正确率|做对|通过)?\s*(\d{1,3})\s*/\s*(\d{1,3})")
-_SCORE_PCT_RE = re.compile(r"(?:得分|分数|成绩|考了|拿到|评为|评分)?\s*(\d{1,3}(?:\.\d+)?)\s*(?:分|%|％)")
-_DATE_ISO_RE = re.compile(r"\b(20\d{2})-(\d{1,2})-(\d{1,2})\b")
+_ERROR_TRIGGER_RE = re.compile(
+    r"错因[：:]|错误原因[：:]|错题[：:]|踩坑|错了|答错|写错|失分|漏掉|漏了|遗漏|漏讨论|未单独讨论|混淆|粗心|跳步|格式不规范|缺少.*过程|不会独立写|薄弱点[：:]|仍需提示|扣分"
+)
+_SCORE_RE = re.compile(
+    r"(?:得分|分数|成绩(?:与题号)?|考了|拿到|评分|正确率|答对|做对|测验|复测|小测|验证)"
+    r"[ \t]*[：:=]?[ \t]*(\d{1,3}(?:\.\d+)?)"
+    r"(?:\s*/\s*(\d{1,3})(?![\d章课节页组项])|\s*(?:分(?!钟)|[%％]))"
+)
+_TASK_RE = re.compile(r"(?:(?<!与)题号|任务号|task[_\s-]?id)(?:[ \t]*[：:][ \t]*|[ \t]+)([A-Za-z0-9][A-Za-z0-9_.:-]*)", re.I)
+_DATE_ISO_RE = re.compile(r"(?<!\d)(20\d{2})-(\d{1,2})-(\d{1,2})(?!\d)")
 _DATE_CN_RE = re.compile(r"(20\d{2})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日")
 
 _ERROR_RULE_TIPS = {
@@ -92,34 +97,28 @@ def load_fingerprints(root):
     path = _fp_path(root)
     if not path.is_file():
         return {"version": 1, "items": {}}
-    try:
-        data = read(path)
-        if isinstance(data, dict) and isinstance(data.get("items"), dict):
-            return data
-    except (OSError, ValueError):
-        pass
-    return {"version": 1, "items": {}}
+    data = read(path)
+    if not isinstance(data, dict) or not isinstance(data.get("items"), dict):
+        raise ValueError("去重记录损坏，请先核对备份，未覆盖原文件")
+    return data
 
 
-def is_duplicate(root, project, text, external_id=None):
-    """Check both immutable project source_digests and global sync fingerprint store."""
-    existing_digests = {e.get("source_digest") for e in project.get("history", []) if e.get("source_digest")}
-    fp_store = load_fingerprints(root)["items"]
-    candidates = [content_hash(project["id"], text)]
-    if external_id:
-        ext_sha = hashlib.sha256(str(external_id).strip().encode("utf-8")).hexdigest()
-        candidates.extend([ext_sha, content_fingerprint(project["id"], text, external_id)])
-    else:
-        candidates.append(content_fingerprint(project["id"], text))
-    return any(c in existing_digests or c in fp_store for c in candidates)
+def is_duplicate(root, project, text, external_id=None, source_id=None):
+    """The event log is authoritative even if an auxiliary fingerprint write failed."""
+    pid = project["id"]
+    digests = {e["source_digest"] for e in project.get("history", []) if e.get("source_digest")}
+    candidates = {content_hash(pid, text), content_fingerprint(pid, text, external_id)}
+    for sid in (source_id, external_id, "fp:" + content_fingerprint(pid, text)):
+        if sid:
+            candidates.add(hashlib.sha256(str(sid).strip().encode("utf-8")).hexdigest())
+    store = load_fingerprints(root)["items"]
+    return bool(candidates & digests) or any(store.get(k, {}).get("project") == pid for k in candidates)
 
 
 def remember_fingerprint(root, project_id, text, external_id=None, seq=None):
     store = load_fingerprints(root)
     now = datetime.now().astimezone().isoformat(timespec="seconds")
     keys = [content_hash(project_id, text), content_fingerprint(project_id, text, external_id)]
-    if external_id:
-        keys.append(hashlib.sha256(str(external_id).strip().encode("utf-8")).hexdigest())
     for k in keys:
         store["items"][k] = {"project": project_id, "seq": seq, "recorded": now}
     atomic(_fp_path(root), encode(store), replace=True)
@@ -186,6 +185,8 @@ def match_project(text, all_projects, explicit_project=None):
                 score += 4
         if score > best_score:
             best, best_score = p, score
+        elif score == best_score:
+            best = None
     return best if best_score >= 4 else None
 
 
@@ -196,8 +197,8 @@ def match_node(text, project, explicit_node=None):
                 return n
         return None
     low = (text or "").casefold()
-    # Explicit "知识点" line
-    m = re.search(r"(?:知识点|小节|节点|考点)\s*[：:]\s*([^\n。]+)", text or "")
+    # A supplied topic field takes precedence over incidental mentions in notes.
+    m = re.search(r"(?:知识点|小节|节点|考点)(?:\s*ID)?[ \t]*[：:][ \t]*([^\n。，,；;]+)", text or "", re.I)
     focus_zone = m.group(1).casefold() if m else ""
     best, best_score = None, 0
     for n in project["nodes"]:
@@ -205,8 +206,10 @@ def match_node(text, project, explicit_node=None):
         nid = n["id"].casefold()
         title = n["title"].casefold()
         if focus_zone:
-            if nid in focus_zone or title in focus_zone:
-                score += 12
+            if re.search(rf"(?<![a-z0-9_-]){re.escape(nid)}(?![a-z0-9_-])", focus_zone) or title in focus_zone:
+                score += 20
+            else:
+                continue
         if re.search(rf"(?<![a-z0-9_-]){re.escape(nid)}(?![a-z0-9_-])", low):
             score += 8
         if len(title) >= 2 and title in low:
@@ -221,40 +224,25 @@ def match_node(text, project, explicit_node=None):
             score += 1
         if score > best_score:
             best, best_score = n, score
+        elif score == best_score:
+            best = None
     if best and best_score >= 3:
         return best
-    # Fallback to chapter match if chapter explicitly mentioned
-    for ch in project.get("chapters", []):
-        if len(ch["title"]) >= 2 and ch["title"].casefold() in low:
-            # Prefer unmastered/focus topic in that chapter
-            ch_nodes = [n for n in project["nodes"] if n["chapter"] == ch["title"]]
-            return next((n for n in ch_nodes if n["id"] == project.get("focus")), ch_nodes[0])
+    # A chapter name does not tell us which topic was completed.
     return None
 
 
 def extract_score(text):
-    """Extract normalized 0-100 score and raw score string if present."""
-    # Prefer explicit percentage / 分 first when unambiguous
-    m_pct = _SCORE_PCT_RE.search(text or "")
-    m_ratio = _SCORE_RATIO_RE.search(text or "")
-    if m_ratio:
-        a, b = int(m_ratio.group(1)), int(m_ratio.group(2))
-        if 0 <= a <= b and 1 <= b <= 100 and b != 10:
-            # Avoid misreading "1/10课" or "4/5章" as a quiz score
-            span_end = m_ratio.end()
-            tail = (text or "")[span_end : span_end + 3]
-            if not re.match(r"\s*[章课节个题页组次项]", tail):
-                return round(a * 100.0 / b, 2), f"{a}/{b}"
-        elif 0 <= a <= b and 1 <= b <= 100:
-            span_end = m_ratio.end()
-            tail = (text or "")[span_end : span_end + 3]
-            if not re.match(r"\s*[章课节个页组次项]", tail):
-                return round(a * 100.0 / b, 2), f"{a}/{b}"
-    if m_pct:
-        val = float(m_pct.group(1))
-        if 0 <= val <= 100:
-            return val, m_pct.group(0).strip()
-    return None, None
+    """Take one actual score. Do not add together fractions, times or chapter counts."""
+    scores = list(_SCORE_RE.finditer(text or ""))
+    if len(scores) != 1:
+        return None, None
+    match = scores[0]
+    value = float(match[1])
+    maximum = int(match[2]) if match[2] is not None else 100
+    if not 0 <= value <= maximum or not maximum:
+        return None, None
+    return round(value * 100 / maximum, 2), match[0].strip()
 
 
 _FORMULA_DISPLAY_RE = re.compile(r"\$\$(.+?)\$\$|\\\[(.+?)\\\]", re.DOTALL)
@@ -348,27 +336,26 @@ def extract_errors_from_text(text, node_id):
     if not text or not node_id:
         return errors
 
-    # Check explicit marked fields first
-    cat_m = re.search(r"(?:错因类别|错因标签|错误类型)\s*[：:]\s*([^\n]+)", text)
-    sym_m = re.search(r"(?:错因|第一处错因|踩坑表现|薄弱点|错误原因|错题)\s*[：:]\s*([^\n]+)", text)
-    tip_m = re.search(r"(?:避坑口诀|正确思路|订正|改进方法|注意点)\s*[：:]\s*([^\n]+)", text)
+    # Only attach a concrete mistake. A blank or "无" must not consume the next field.
+    def field(names, limit):
+        found = re.search(rf"(?:{names})[ \t]*[：:][ \t]*([^\n；;]*)", text)
+        value = found[1].strip().rstrip("。") if found else ""
+        return "" if value in {"无", "暂无", "无明显错因", "无错误", "-", "无误", "没有"} else value[:limit]
 
-    if sym_m:
-        symptom = sym_m.group(1).strip().rstrip("。")
-        if symptom and symptom not in ("无", "暂无", "无明显错因", "-"):
-            raw_cats = [c.strip() for c in re.split(r"[、,，;；]+", cat_m.group(1))] if cat_m else []
-            cat = next((c for c in raw_cats if c), None) or classify_error_category(symptom)
-            tip = tip_m.group(1).strip() if tip_m else _ERROR_RULE_TIPS.get(cat, "")
-            errors.append(
-                dict(
-                    node=node_id,
-                    category=cat[:32],
-                    symptom=symptom[:280],
-                    tip=tip[:280],
-                    status="active",
-                )
-            )
-            return errors
+    symptom = field("错因|第一处错因|踩坑表现|薄弱点|错误原因|错题", 280)
+    if symptom:
+        raw_cat = field("错因类别|错因标签|错误类型", 32)
+        cat = re.split(r"[、,，]", raw_cat)[0].strip() or classify_error_category(symptom)
+        return [dict(
+            node=node_id, category=cat, symptom=symptom, status="active",
+            tip=field("避坑口诀|改进方法|注意点", 280) or _ERROR_RULE_TIPS.get(cat, ""),
+            trigger_case=field("场景|具体题型|触发场景", 240),
+            wrong_example=field("具体错法|错例|错误步骤", 400),
+            correct_approach=field("正确步骤|正确思路|订正|正解", 400),
+            formula_latex=field("相关公式|错题公式", 500),
+        )]
+    if re.search(r"(?:错因|踩坑表现|薄弱点|错误原因|错题)[ \t]*[：:]", text):
+        return []
 
     # Natural dialogue scan: split into sentences and pick concrete mistake descriptions
     if not _ERROR_TRIGGER_RE.search(text):
@@ -379,7 +366,7 @@ def extract_errors_from_text(text, node_id):
         if not _ERROR_TRIGGER_RE.search(sent):
             continue
         # Ignore pure negation ("没有错误", "无错因")
-        if re.search(r"(没有错|无错因|全对无误|零失误|暂无薄弱)", sent):
+        if re.search(r"(没有错|没有混淆|无错因|全对无误|全部正确|零失误|暂无薄弱|不要|避免|注意别|容易犯)", sent):
             continue
         cat = classify_error_category(sent)
         if cat in seen_cats:
@@ -425,103 +412,89 @@ def extract_record(
     capture_mode="auto_agent",
     default_date=None,
     external_id=None,
+    allow_code_paths=False,
 ):
     """
     Parse either a 【学习小结】 block or natural learning text into a candidate ledger event.
     Returns None if the text is not actionable learning evidence (e.g. casual chat or unmatched in marked mode).
     """
     raw = (text or "").strip()
-    if not raw:
+    is_marked = raw.startswith(MARKER)
+    if not raw or (mode == "marked" and not is_marked):
         return None
-    is_marked = raw.lstrip().startswith(MARKER) or (MARKER in raw[:40])
-    if mode == "marked" and not is_marked:
+    if (MARKER in raw and not is_marked) or "YYYY-MM-DD" in raw or "<学科名" in raw:
         return None
-
-    # Anti-noise guard for unmarked smart mode: reject dev/engineering logs, prompt dumps, and non-learning chat
+    # Keep plans in the note, but never use them as evidence of a completed activity.
+    evidence = _PLAN_RE.split(raw.removeprefix(MARKER), maxsplit=1)[0].strip()
+    if not evidence or _REQUEST_RE.search(evidence) or re.search(r"已推送|尚未作答|未提交|待提交", evidence):
+        return None
     if not is_marked:
-        if len(raw) > 2500:
+        if len(raw) > 2500 or any(t in raw for t in ("<USER_REQUEST>", "AGENTS.md", "SKILL.md", "unittest")):
             return None
-        if "<USER_REQUEST>" in raw or "AGENTS.md" in raw or "SKILL.md" in raw or "unittest" in raw:
+        if not allow_code_paths and len(_DEV_NOISE_RE.findall(raw)) >= 2:
             return None
-        if len(_DEV_NOISE_RE.findall(raw)) >= 2:
-            return None
-        if not _LEARNING_CONTEXT_RE.search(raw):
+        if not _LEARNING_CONTEXT_RE.search(evidence):
             return None
 
-    project = match_project(raw, all_projects, explicit_project=explicit_project)
+    project = match_project(evidence, all_projects, explicit_project=explicit_project)
     if not project:
         return None
-
-    node = match_node(raw, project, explicit_node=explicit_node)
-    score, raw_score = extract_score(raw)
-    has_finish = bool(_FINISH_RE.search(raw))
-    has_practice = bool(_PRACTICE_RE.search(raw))
-    has_quiz = bool(_QUIZ_RE.search(raw))
-    is_independent = bool(_INDEPENDENT_RE.search(raw)) and not bool(_ASSISTED_RE.search(raw))
-    has_error_signal = bool(_ERROR_TRIGGER_RE.search(raw))
-
-    # Reject non-learning casual noise in smart mode when no evidence markers exist
-    if not is_marked and not any((score is not None, has_finish, has_practice, has_quiz, has_error_signal)):
+    node = match_node(evidence, project, explicit_node=explicit_node)
+    if explicit_node and not node:
         return None
 
-    # Check chapter-level progress ("前四章学完")
-    prog_m = _PROGRESS_RE.search(raw)
-    event_date = extract_date(raw, fallback=default_date)
+    event_date = extract_date(evidence, fallback=default_date)
     fields = {}
     if platform:
         fields["platform"] = platform
     if capture_mode:
         fields["capture_mode"] = capture_mode
 
-    # Decide event kind honestly (never fabricate mastery without independent assessment)
-    kind = None
-    target_node = node["id"] if node else None
-    if score is not None and target_node and (is_independent or (has_quiz and not _ASSISTED_RE.search(raw))):
-        kind = "verify" if "验证" in raw or "复测" in raw else "quiz"
-        task_m = re.search(r"(?:题号|任务号|task[_\s-]?id)\s*[：:]\s*([A-Za-z0-9_.:-]+)", raw, re.IGNORECASE)
-        task_id = task_m.group(1) if task_m else f"auto-{event_date}-{hashlib.sha256(raw.encode('utf-8')).hexdigest()[:6]}"
-        fields["node"] = target_node
-        fields["score"] = score
-        fields["task_id"] = task_id
-    elif prog_m and not target_node and project.get("chapters"):
-        cnt = _parse_int_cn(prog_m.group(1))
-        unit = prog_m.group(2)
-        chapters = project["chapters"]
-        if cnt is not None and 1 <= cnt <= len(chapters) and unit == "章":
-            kind = "progress"
-            fields.update(
-                by="stage",
-                unit="章",
-                completed=cnt,
-                current=chapters[cnt]["title"] if cnt < len(chapters) else None,
-            )
-    if kind is None:
-        if has_error_signal and not has_finish and target_node and not (has_practice and not is_marked):
-            kind = "review"
-            fields["node"] = target_node
-        elif has_finish and target_node and not _ASSISTED_RE.search(raw):
-            kind = "finish"
-            fields["node"] = target_node
-        elif has_practice and target_node:
-            kind = "practice"
-            fields["node"] = target_node
-        elif has_error_signal and target_node:
-            kind = "review"
-            fields["node"] = target_node
-        elif target_node:
-            kind = "read"
-            fields["node"] = target_node
-        else:
-            kind = "checkpoint"
+    # Explicit course coverage is not a statement about the next chapter's first topic.
+    progress = _PROGRESS_RE.search(evidence)
+    assisted = bool(_ASSISTED_RE.search(evidence))
+    complete = bool(_FINISH_RE.search(evidence)) and not _NEGATIVE_FINISH.search(evidence)
+    practice = bool(_PRACTICE_RE.search(evidence))
+    assessment = bool(_QUIZ_RE.search(evidence))
+    score, raw_score = extract_score(evidence)
+    tasks = _TASK_RE.findall(evidence)
+    independent = bool(_INDEPENDENT_RE.search(evidence)) and not assisted
+    if platform == "chatgpt" and capture_mode == "nightly_sync":
+        # Bound conversations require evidence, not a bare grade in a response.
+        independent = independent and bool(re.search(r"(?:作答摘要|我的答案|答题过程|解题步骤|作答)[：:][ \t]*(?!无\s*$)\S", evidence)
+                                           and re.search(r"(?:评分依据|批改依据|得分依据|扣分原因)[：:][ \t]*(?!无\s*$)\S", evidence))
+    target_node = node["id"] if node and not progress else None
+    extracted_errors = extract_errors_from_text(evidence, target_node)
+    if not is_marked and not (complete or practice or score is not None or extracted_errors or progress):
+        return None
 
-    # Extract concrete error patterns when errors/mistakes are mentioned
-    err_node = target_node or project.get("focus") or (project["nodes"][0]["id"] if project["nodes"] else None)
-    extracted_errors = extract_errors_from_text(raw, err_node) if (has_error_signal or (score is not None and score < 80)) else []
-    if extracted_errors and kind not in {"create", "replan", "pause", "resume", "goal"}:
+    kind = "checkpoint"
+    if progress and not assisted and not _NEGATIVE_FINISH.search(evidence):
+        count = _parse_int_cn(progress[1] or progress[2])
+        stages = list(dict.fromkeys(n["stage"] for n in project["nodes"]))
+        chapters = [ch["title"] for ch in project["chapters"]]
+        if stages == chapters and count and 1 <= count <= len(stages):
+            kind = "progress"
+            fields.update(by="stage", unit="章", completed=count,
+                          current=stages[count] if count < len(stages) else None)
+    elif target_node:
+        fields["node"] = target_node
+        if independent and score is not None and len(tasks) == 1:
+            kind = "verify" if "验证" in evidence or "复测" in evidence else "quiz"
+            fields.update(score=score, task_id=tasks[0].rstrip(".:"))
+        elif complete and not assisted:
+            kind = "finish"
+        elif practice or (assessment and score is not None):
+            kind = "practice"
+        elif extracted_errors:
+            kind = "review"
+        else:
+            kind = "read"
+    if extracted_errors:
         fields["errors"] = extracted_errors
 
     # Auto-capture formulas (LaTeX $...$, $$...$$, \(...\), \[...\], key equations) into matched topic
-    extracted_formulas = extract_formulas_from_text(raw) if target_node else []
+    extracted_formulas = extract_formulas_from_text(evidence) if target_node else []
     if extracted_formulas and kind not in {"create", "replan", "pause", "resume", "goal"}:
         fields["formulas"] = extracted_formulas
 
@@ -532,18 +505,21 @@ def extract_record(
     # Enforce monotonic date rule cleanly without dropping historical records
     latest_date = project["history"][-1]["date"] if project.get("history") else None
     if latest_date and event_date < latest_date:
+        # A late note is useful context but cannot change a newer test result.
         note = f"[原日期 {event_date}] {note}"
-        event_date = max(latest_date, date.today().isoformat())
-        if event_date > date.today().isoformat():
-            event_date = date.today().isoformat()
+        kind = "checkpoint"
+        fields = {k: v for k, v in fields.items() if k in {"platform", "capture_mode"}}
+        target_node = None
+        extracted_errors, extracted_formulas = [], []
+        event_date = date.today().isoformat()
 
     source_id = external_id or f"fp:{content_fingerprint(project['id'], raw)}"
     return dict(
         project_id=project["id"],
         project_name=project["name"],
         node_id=target_node,
-        node_title=node["title"] if node else None,
-        chapter=node["chapter"] if node else None,
+        node_title=node["title"] if target_node else None,
+        chapter=node["chapter"] if target_node else None,
         kind=kind,
         date=event_date,
         note=note,
@@ -559,14 +535,18 @@ def extract_from_messages(messages, all_projects, explicit_project=None, mode="s
     """Extract candidate records from a chronological list of {id, timestamp, role, text} dicts."""
     results = []
     for idx, msg in enumerate(messages):
-        if not isinstance(msg, dict):
+        if not isinstance(msg, dict) or msg.get("role", "user") not in ("user", "assistant"):
             continue
         text = msg.get("text") or msg.get("content") or ""
         if not isinstance(text, str) or len(text.strip()) < 6:
             continue
         msg_id = msg.get("id") or msg.get("message_id")
         ts = msg.get("timestamp") or msg.get("date") or ""
-        default_day = extract_date(str(ts)) if ts else date.today().isoformat()
+        try:
+            local_date = datetime.fromisoformat(str(ts)).astimezone().date()
+            default_day = min(local_date, date.today()).isoformat()
+        except (ValueError, OverflowError):
+            default_day = extract_date(str(ts))
         rec = extract_record(
             text,
             all_projects,
