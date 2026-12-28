@@ -12,7 +12,7 @@
 
 在任意学科教学、习题批改、测验复测或错题复盘对话中，只要出现以下任一事件，必须在当前回复结束前静默执行 `auto-record` 并自动重建 `dashboard.html`：
 
-- 讲完 / 学完一个小节或具体知识点（`--kind finish`）；
+- 确认用户学完一个小节或具体知识点时记 `--kind finish`，仅讲解时记 `--kind read`。
 - 完成练习或带提示实操（`--kind practice`）；
 - 完成独立闭卷测验或变式验证（`--kind quiz` / `verify`，必须附 `--score` 与唯一 `--task-id`）；
 - 批改暴露出个人薄弱点或错因（附 `--error-category`、`--error-symptom`、`--error-tip`，或 `--kind review` / `error`）。
