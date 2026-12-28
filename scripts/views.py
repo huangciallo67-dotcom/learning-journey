@@ -19,6 +19,24 @@ from ledger import (
 ASSETS = Path(__file__).resolve().parents[1] / "assets"
 
 
+# Study activity is separate from course setup, self-ratings and editing a mistake.
+_ACTIVITY = {
+    "read": "learn", "finish": "learn", "practice": "practice",
+    "quiz": "quiz", "verify": "quiz", "review": "review", "error": "review",
+}
+
+
+def _recent_events(history):
+    """Keep a course position when no individual activities have been imported yet."""
+    activities = [e for e in history if _ACTIVITY.get(e["kind"]) in {"learn", "practice", "quiz"}]
+    positions = [e for e in history if e["kind"] in {"progress", "checkpoint"}]
+    if not activities:
+        return positions[-1:]
+    if positions and positions[-1]["date"] > activities[-1]["date"]:
+        activities.append(positions[-1])
+    return activities
+
+
 def entry(e):
     score = f" · {e['score']} 分" if "score" in e else ""
     warning = "（前置未通过）" if e.get("blocked") else ""
@@ -28,6 +46,7 @@ def entry(e):
 def markdown(p, brief=False):
     node = next((n for n in p["nodes"] if n["id"] == p["focus"]), None)
     c = p["learning"]
+    mastery = f"{p['percent']}%" if p["assessed"] else "待测"
     lines = [
         f"# {p['name']} · {'续学简报' if brief else '学习档案'}",
         "",
@@ -35,7 +54,7 @@ def markdown(p, brief=False):
         f"- 当前阶段：{p['stage']}（{'暂停' if p['paused'] else '启用'}）",
         f"- 学习进度：已学完 {c['done']}/{c['total']}{c['unit']}（{c['percent']}%）"
         f" · 知识点覆盖 {p['topic_learning']['done']}/{p['topic_learning']['total']}（{p['topic_learning']['percent']}%）",
-        f"- 已验证掌握：{p['done']}/{p['total']}（{p['percent']}%），最近学习：{p['last'] or '尚无确切日期'}",
+        f"- 已验证掌握：{p['done']}/{p['total']}（{mastery}），已测 {p['assessed']} 个知识点，最近学习：{p['last'] or '尚无确切日期'}",
         f"- 下一步：{p['next']}",
     ]
     if "course" in p:
@@ -83,13 +102,14 @@ def markdown(p, brief=False):
                     f" · {n['task']}"
                 )
     lines.extend(["", "## 最近记录" if brief else "## 全部记录", ""])
-    events = p["history"][-6:] if brief else p["history"]
+    events = _recent_events(p["history"])[-6:] if brief else p["history"]
     lines.extend("- " + entry(e) for e in events)
     if brief:
         lines += [
             "",
             "请按我的进度用中文辅导。先问我是否继续，再一次出一道新题，不提前给答案。"
-            "等我独立作答后解释第一处错误，给出评分依据、题号和待回传摘要。不要把阅读、辅助练习或自评当成掌握。",
+            "等我作答后，批改回复请以【学习小结】开头，写明日期、项目、知识点、是否独立、作答摘要和第一处错因。"
+            "仅在实际测评时附题号、得分和评分依据。不要把阅读、辅助练习或自评当成掌握。",
         ]
     return "\n".join(lines) + "\n"
 
@@ -153,7 +173,7 @@ def _window_stats(p, start_day, end_day):
 
     studied_delta = (b.get("studied_topics", 0) if b else 0) - (a.get("studied_topics", 0) if a else 0)
     mastered_delta = (b["done"] if b else 0) - (a["done"] if a else 0)
-    resolved_delta = (b.get("resolved_errors_total", 0) if b else 0) - (a.get("resolved_errors_total", 0) if a else 0)
+    resolved = sum(e.get("errors_resolved", 0) for e in rows)
 
     # Count newly exposed / recurring error events in this window
     exposed_count = 0
@@ -167,12 +187,15 @@ def _window_stats(p, start_day, end_day):
 
     tests = [e for e in rows if e["kind"] in ASSESS]
     practice = sum(1 for e in rows if e["kind"] == "practice")
-    learn = sum(1 for e in rows if e["kind"] in ("read", "finish", "progress", "claim"))
-    reviews = sum(1 for e in rows if e["kind"] in ("review", "error", "error_update"))
+    learn = sum(_ACTIVITY.get(e["kind"]) == "learn" for e in rows)
+    reviews = sum(_ACTIVITY.get(e["kind"]) == "review" for e in rows)
     return dict(
         studied_delta=studied_delta,
         mastered_delta=mastered_delta,
-        resolved_delta=max(0, resolved_delta),
+        resolved_delta=resolved,
+        replanned=any(e["kind"] == "replan" for e in rows),
+        progress_updates=sum(e["kind"] == "progress" for e in rows),
+        activity_count=learn + practice + len(tests) + reviews,
         exposed_count=exposed_count,
         practice=practice,
         tests=len(tests),
@@ -198,6 +221,9 @@ def analytics(p, today):
     m_cur = _window_stats(p, month_start, today)
     m_prev = _window_stats(p, prev_month_start, prev_month_end)
     all_cur = _window_stats(p, None, today)
+    start_7d = today - timedelta(days=6)
+    last_7d = _window_stats(p, start_7d, today)
+    prev_7d = _window_stats(p, start_7d - timedelta(days=7), start_7d - timedelta(days=1))
 
     # Last 30 days daily activity breakdown (no punitive streaks)
     buckets = {}
@@ -217,17 +243,10 @@ def analytics(p, today):
     for e in p.get("history", []):
         if e["date"] in buckets:
             b = buckets[e["date"]]
-            k = e["kind"]
-            if k in ASSESS:
-                b["quiz"] += 1
-            elif k == "practice":
-                b["practice"] += 1
-            elif k in ("review", "error", "error_update"):
-                b["review"] += 1
-            elif k in ("read", "finish", "progress", "claim"):
-                b["learn"] += 1
-            else:
+            key = _ACTIVITY.get(e["kind"])
+            if not key:
                 continue
+            b[key] += 1
             b["total"] += 1
 
     # Error category distribution
@@ -255,6 +274,7 @@ def analytics(p, today):
 
     return dict(
         activity_30d=list(buckets.values()),
+        recent=build_period_card("recent", "近 7 天", start_7d, today, last_7d, prev_7d),
         error_distribution=error_dist,
         periods={
             "week": build_period_card("week", "本周", week_start, today, w_cur, w_prev),
@@ -409,9 +429,14 @@ def report(items, mode, today):
 
 def _public_sync_status(root):
     st = read_sync_status(root)
-    if not st:
+    if not isinstance(st, dict) or not st:
         return None
     mode = st.get("mode", "manual")
+    # Older scans marked a missing bridge file as OK. Show its actual state.
+    waiting = [
+        src for src in (st.get("sources") or []) if isinstance(src, dict)
+        and (src.get("status") == "waiting" or str(src.get("detail", "")).startswith("待导入文件尚未生成"))
+    ]
     return dict(
         timestamp=st.get("timestamp", ""),
         mode=mode,
@@ -421,7 +446,8 @@ def _public_sync_status(root):
         added=st.get("added", 0),
         skipped=st.get("skipped", 0),
         errors_added=st.get("errors_added", 0),
-        message=st.get("message", ""),
+        waiting=len(waiting),
+        waiting_platforms=sorted({PLATFORMS[s["platform"]] for s in waiting if s.get("platform") in PLATFORMS}),
     )
 
 
@@ -431,6 +457,9 @@ def dashboard(root, items):
     for p in items:
         proj_copy = {
             **p,
+            # Import identifiers are internal and need not travel with an offline copy.
+            "history": [{k: v for k, v in e.items() if k not in {"source_id", "source_digest"}} for e in p["history"]],
+            "recent_seqs": [e["seq"] for e in _recent_events(p["history"])[-6:]],
             "report": periods(p, today),
             "analytics": analytics(p, today),
             "top_tasks": priority_tasks([p], today),
