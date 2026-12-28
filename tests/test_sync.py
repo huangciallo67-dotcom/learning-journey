@@ -181,5 +181,81 @@ class SyncTests(unittest.TestCase):
         self.assertFalse(is_duplicate(self.root, load(self.root, self.pid), "向量作业", external_id="m1"))
 
 
+    def test_long_web_export_overlapping_pages(self):
+        self.sources(self.web(mode="smart", after="0"))
+        pages = [[self.msg(i, "今天练习了向量加法第 %s 道题。" % i) for i in range(n, n+3)]
+                 for n in range(60, -1, -2)]
+        atomic(self.notes / "web.json", encode({"pages": pages}))
+        self.assertEqual(auto_sync.run_sync(self.root, dry_run=True)["added"], 62)
+        self.assertEqual(auto_sync.run_sync(self.root)["added"], 62)
+        self.assertEqual(auto_sync.run_sync(self.root)["added"], 0)
+        self.assertEqual(read(auto_sync._checkpoint_path(self.root, "web"))["cursor"], "62")
+
+    def test_command_backfills_until_anchor(self):
+        self.sources(self.web(mode="smart", after="0", bridge_type="command", command=["example"]))
+        calls = []
+        def run(cmd, **kw):
+            env = kw["env"]
+            calls.append((env["LJ_SYNC_AFTER"], env["LJ_SYNC_BEFORE"]))
+            i = 1 if not env["LJ_SYNC_BEFORE"] else 0
+            return auto_sync.subprocess.CompletedProcess(cmd, 0, encode(dict(
+                messages=[self.msg(i), self.msg(i+1)], has_more=bool(i))))
+        with patch.object(auto_sync.subprocess, "run", run):
+            self.assertEqual(auto_sync.run_sync(self.root)["added"], 2)
+        self.assertEqual(calls, [("0", ""), ("0", "1")])
+
+    def test_gaps_and_incomplete_exports_preserve_position(self):
+        self.sources(self.web(max_pages=2))
+        ckpt = auto_sync._checkpoint_path(self.root, "web")
+        atomic(ckpt, encode(dict(cursor="0")))
+        before = ckpt.read_bytes()
+        a, b, c, d = [self.msg(i) for i in range(4)]
+        for dump in ([b,c], [], [a,{}], [a,b,b], [a,dict(b, text="")], [a,dict(b, role=None)],
+                     {"messages":[a,b], "complete":False}, {"pages":[[a,b]], "complete":False},
+                     {"pages":[[c,d],[a,b]]}, {"pages":[[b,c],[a,dict(b,text="changed")]]},
+                     {"pages":[[c,d],[b,c],[a,b]]}, {"pages":[[b,c],[b,c]]}):
+            with self.subTest(dump=dump):
+                atomic(self.notes / "web.json", encode(dump), replace=True)
+                self.assertEqual(auto_sync.run_sync(self.root)["status"], "deferred")
+                self.assertEqual(ckpt.read_bytes(), before)
+                self.assertEqual(len(stream(self.root,self.pid)),1)
+
+    def test_smart_short_answer_and_long_lesson(self):
+        self.sources(self.web(after="0",mode="smart"))
+        ask = dict(id="q",role="assistant",text="向量加法选择题，请选择 A 或 B？")
+        lesson = dict(id="lesson",role="assistant",text="矩阵乘法定义及示例："+"逐行说明。"*900)
+        dump = dict(pages=[[ask,self.msg(2,"B"),self.msg(3,"请讲讲矩阵乘法"),lesson],
+                           [self.msg(0),ask]])
+        atomic(self.notes / "web.json",encode(dump))
+        self.assertEqual(auto_sync.run_sync(self.root)["added"],2)
+        p=load(self.root,self.pid)
+        self.assertEqual([e["kind"] for e in p["history"][1:]],["practice","read"])
+        self.assertEqual((p["assessed"],p["done"]),(0,0))
+        self.assertNotIn("逐行说明", encode(p["history"]))
+
+    def test_smart_no_credit_for_chat_or_tutor_claims(self):
+        self.sources(self.web(after="0",mode="smart"))
+        rows=[self.msg(0),self.msg(1,"今天去散步了"),self.msg(2,"明天练习向量加法"),
+              self.msg(3,"给我一道矩阵乘法练习"),self.msg(4,"还没练习向量加法"),
+              dict(id="t",role="assistant",text="恭喜你学完了前两章，测验全部答对，得分100分。"),
+              self.msg(5,"C"),self.msg(6,"我今天学完了向量加法。")]
+        atomic(self.notes / "web.json",encode(rows))
+        self.assertEqual(auto_sync.run_sync(self.root)["added"],1)
+        self.assertEqual(stream(self.root,self.pid)[-1]["kind"],"finish")
+
+    def test_private_or_negated_and_third_party_reports(self):
+        self.sources(self.web(mode="smart", after="0"))
+        rows = [self.msg(0), self.msg(1, "我还没看完向量加法"),
+                self.msg(2, "今天不想练习矩阵乘法"), self.msg(3, "同学已经学完向量加法"),
+                self.msg(4, "【学习小结】练习了向量加法，不要同步")]
+        atomic(self.notes / "web.json", encode(rows))
+        self.assertEqual(auto_sync.run_sync(self.root)["added"], 0)
+
+    def test_prior_marked_binding_stays_marked(self):
+        self.sources(self.web(after="0",mode="marked"))
+        atomic(self.notes / "web.json",encode([self.msg(0), self.msg(1,"学完了向量加法")]))
+        self.assertEqual(auto_sync.run_sync(self.root)["added"],0)
+
+
 if __name__ == "__main__":
     unittest.main()

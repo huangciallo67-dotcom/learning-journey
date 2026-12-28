@@ -112,7 +112,7 @@ class Journey(unittest.TestCase):
                      "--thread","demo-thread","--after","old","--time","22:30")
             self.cli("sync","advance",source,"--expected","old","--after","new")
             cfg=json.loads(self.cli("sync","status",source))
-            self.assertEqual((cfg["after"],cfg["seq"],cfg["mode"]),("new",1,"marked"))
+            self.assertEqual((cfg["after"],cfg["seq"],cfg["mode"]),("new",1,"smart"))
             self.assertTrue((self.root/"dashboard.html").is_file())
             self.assertNotIn("demo-thread",(self.root/"dashboard.html").read_text(encoding="utf-8"))
 
@@ -449,6 +449,7 @@ class Journey(unittest.TestCase):
         res1 = auto_sync.run_sync(self.root)
         self.assertEqual(res1["status"], "partial")
         self.assertEqual(res1["added"], 1)
+        self.assertEqual(stream(self.root, self.pid)[-1]["kind"], "checkpoint")
         # web-ok cursor advanced to m2; web-fail preserved empty/old cursor
         ok_ckpt = read(self.root / "sync" / "checkpoints" / "web-ok.json")
         self.assertEqual(ok_ckpt["cursor"], "m2")

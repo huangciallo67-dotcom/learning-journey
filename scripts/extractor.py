@@ -428,12 +428,13 @@ def extract_record(
     evidence = _PLAN_RE.split(raw.removeprefix(MARKER), maxsplit=1)[0].strip()
     if not evidence or _REQUEST_RE.search(evidence) or re.search(r"已推送|尚未作答|未提交|待提交", evidence):
         return None
+    reading = bool(re.search(r"已讲解|读完了?|已阅读|看完了?|预习了|学到了?|学习了|复习了", evidence))
     if not is_marked:
         if len(raw) > 2500 or any(t in raw for t in ("<USER_REQUEST>", "AGENTS.md", "SKILL.md", "unittest")):
             return None
         if not allow_code_paths and len(_DEV_NOISE_RE.findall(raw)) >= 2:
             return None
-        if not _LEARNING_CONTEXT_RE.search(evidence):
+        if not (reading or _LEARNING_CONTEXT_RE.search(evidence)):
             return None
 
     project = match_project(evidence, all_projects, explicit_project=explicit_project)
@@ -459,13 +460,13 @@ def extract_record(
     score, raw_score = extract_score(evidence)
     tasks = _TASK_RE.findall(evidence)
     independent = bool(_INDEPENDENT_RE.search(evidence)) and not assisted
-    if platform == "chatgpt" and capture_mode == "nightly_sync":
+    if capture_mode == "nightly_sync":
         # Bound conversations require evidence, not a bare grade in a response.
         independent = independent and bool(re.search(r"(?:作答摘要|我的答案|答题过程|解题步骤|作答)[：:][ \t]*(?!无\s*$)\S", evidence)
                                            and re.search(r"(?:评分依据|批改依据|得分依据|扣分原因)[：:][ \t]*(?!无\s*$)\S", evidence))
     target_node = node["id"] if node and not progress else None
     extracted_errors = extract_errors_from_text(evidence, target_node)
-    if not is_marked and not (complete or practice or score is not None or extracted_errors or progress):
+    if not is_marked and not (complete or practice or score is not None or extracted_errors or progress or (reading and node)):
         return None
 
     kind = "checkpoint"
@@ -531,6 +532,49 @@ def extract_record(
     )
 
 
+def _dialogue_evidence(messages, idx, text, projects, project_id):
+    """Use immediate neighbours only. Never store a transcript as a contextual answer."""
+    msg = messages[idx]
+    prev = messages[idx - 1] if idx else {}
+    if not isinstance(prev, dict):
+        prev = {}
+    prior = prev.get("text") or prev.get("content") or ""
+    if not isinstance(prior, str):
+        prior = ""
+    if re.search(r"不要(?:记录|保存|同步)|别(?:记|存)|不用记录", text + (prior if msg.get("role") == "assistant" else "")):
+        return None
+    if msg.get("role") == "assistant":
+        # A standalone tutor recap is a note, not proof of completion or a grade.
+        if (len(text) <= 400 and re.search(r"^(今天|本次|本节|这次).{0,8}(复习|学习)", text)
+                and re.search(r"已完成|完成习题|做了|已提交", text) and not _PLAN_RE.search(text)):
+            project = match_project(text, projects, project_id)
+            node = match_node(text, project) if project else None
+            if node and node["title"] in text:
+                return f"已讲解{node['title']}，助手复盘提及练习，待核实。"
+        # A lesson requested by the learner can only produce a reading record.
+        if (prev.get("role") != "user" or not re.search(r"讲解|讲讲|解释一下|继续学习|教我", prior)
+                or len(text) < 60 or not re.search(r"定义|例如|举例|例题|步骤|原理|公式|示例", text)):
+            return None
+        project = match_project(prior, projects, project_id)
+        node = match_node(prior, project) if project else None
+        if not node or node["title"] not in text or node["title"] not in prior:
+            return None
+        return f"已讲解{node['title']}，未核实作答。"
+    if re.fullmatch(r"(?:我选|答案是|选)?\s*([A-Ha-h]|\d{1,6})[。.!]?", text):
+        if prev.get("role") != "assistant" or not re.search(r"请选择|选择题|选哪|[?？]|第.{1,5}题", prior):
+            return None
+        project = match_project(prior, projects, project_id)
+        node = match_node(prior, project) if project else None
+        if not node or node["title"] not in prior:
+            return None
+        return f"{node['title']}练习已作答，未核实正误。"
+    if re.search(r"^(?:请|帮我|给我|能不能|可以|想要|继续|现在开始|我要|教我|讲讲|来一)"
+                 r"|(?:没|未|别|不)(?:有|做|开始|完成|进行|想|能)?(?:练习|学到|看完|复习|预习|读完|学习)"
+                 r"|(?:朋友|同学|别人|老师)(?:今天|刚刚|已经|说他|说她)*(?:学完|做完|练习)", text):
+        return None
+    return text
+
+
 def extract_from_messages(messages, all_projects, explicit_project=None, mode="smart", platform=None, capture_mode="nightly_sync"):
     """Extract candidate records from a chronological list of {id, timestamp, role, text} dicts."""
     results = []
@@ -538,9 +582,17 @@ def extract_from_messages(messages, all_projects, explicit_project=None, mode="s
         if not isinstance(msg, dict) or msg.get("role", "user") not in ("user", "assistant"):
             continue
         text = msg.get("text") or msg.get("content") or ""
-        if not isinstance(text, str) or len(text.strip()) < 6:
+        if not isinstance(text, str) or not text.strip():
             continue
-        msg_id = msg.get("id") or msg.get("message_id")
+        text = text.strip()
+        original = text
+        if re.search(r"不要(?:记录|保存|同步)|别(?:记|存)|不用记录", text):
+            continue
+        if mode == "smart" and not text.startswith(MARKER):
+            text = _dialogue_evidence(messages, idx, text, all_projects, explicit_project)
+            if not text:
+                continue
+        msg_id = str(msg["id"]) if msg.get("id") is not None else msg.get("message_id")
         ts = msg.get("timestamp") or msg.get("date") or ""
         try:
             local_date = datetime.fromisoformat(str(ts)).astimezone().date()
@@ -558,7 +610,14 @@ def extract_from_messages(messages, all_projects, explicit_project=None, mode="s
             external_id=f"{platform or 'msg'}:{msg_id}" if msg_id else None,
         )
         if rec:
-            rec["raw_text"] = text
+            if text != original and "助手复盘提及练习" in text:
+                rec.update(kind="checkpoint", node_id=None, node_title=None, chapter=None)
+                rec["fields"].pop("node", None)
+            # Distinct short answers to different questions must not collapse into one.
+            if text != original:
+                rec["raw_text"] = text + " " + str(msg_id or idx)
+            else:
+                rec["raw_text"] = text
             rec["external_id"] = msg_id
             results.append(rec)
     return results

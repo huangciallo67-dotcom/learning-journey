@@ -339,6 +339,72 @@ def _scan_local_source(root, src, all_projects, ckpt, reserved=()):
     return candidates, new_ckpt, f"{action} {len(files)} 个文件"
 
 
+def _web_window(data, cursor, *, fetch=None, strict=True, limit=100):
+    """Start with the newest window. Each older page repeats the join message."""
+    if type(limit) is not int or not 1 <= limit <= 1000:
+        raise ValueError("max_pages 需为 1 到 1000 的整数")
+    if isinstance(data, dict) and data.get("complete") is False:
+        raise ValueError("导出尚未完成")
+    pages = data["pages"] if isinstance(data, dict) and "pages" in data else [data]
+    if not isinstance(pages, list) or not pages:
+        raise ValueError("缺少消息分页")
+    pages = list(pages)
+    chunks, seen = [], {}
+    for index in range(limit):
+        page = pages[index]
+        rows = _message_list(page)
+        more = isinstance(page, dict) and page.get("has_more", False)
+        if not isinstance(more, bool):
+            raise ValueError("has_more 应为布尔值")
+        if isinstance(page, dict) and page.get("complete") is False:
+            raise ValueError("消息未加载完整")
+        ids = []
+        for row in rows:
+            mid = row.get("id", row.get("message_id"))
+            if type(mid) not in (str, int) or not str(mid).strip():
+                raise ValueError("网页消息缺少稳定 ID")
+            ids.append(str(mid))
+        if len(set(ids)) != len(ids):
+            raise ValueError("同页存在重复消息 ID")
+        if index:
+            # Find the previous left boundary; only a matching suffix may overlap.
+            if boundary not in ids:
+                raise ValueError("分页缺少重叠消息，请补齐中间页")
+            split = ids.index(boundary)
+            if not split or ids[split:] != previous[:len(ids)-split]:
+                raise ValueError("分页顺序异常或没有前进")
+            for mid, msg in zip(ids[split:], rows[split:]):
+                if seen[mid] != msg:
+                    raise ValueError("跨页消息发生变化，请重新导出")
+            previous = ids
+            rows, ids = rows[:split], ids[:split]
+        else:
+            previous = ids
+        if any(mid in seen for mid in ids):
+            raise ValueError("消息分支或顺序冲突")
+        seen.update(zip(ids, rows))
+        found = cursor in ids
+        chunks.append(rows[ids.index(cursor)+1:] if found else rows)
+        if found:
+            break
+        if not ids and (more or len(pages) > 1):
+            raise ValueError("分页内容为空，无法确认衔接")
+        if ids:
+            boundary = ids[0]
+        if index + 1 < len(pages):
+            continue
+        if not more:
+            if cursor and strict:
+                raise ValueError("未找到上次游标，请提供包含该消息的连续分页或完整导出")
+            break
+        if not fetch or index + 1 >= limit:
+            raise ValueError("仍有更早消息，需补齐分页或提高 max_pages")
+        pages.append(fetch(boundary))
+    else:
+        raise ValueError("超过 max_pages，保留原游标")
+    return [row for chunk in reversed(chunks) for row in chunk]
+
+
 def _scan_web_source(root, src, all_projects, ckpt):
     """
     Source B: incremental fetch from configured web LLM bridge (ChatGPT / Gemini / DeepSeek / etc.).
@@ -353,7 +419,7 @@ def _scan_web_source(root, src, all_projects, ckpt):
     mode = src.get("mode", "smart")
     platform = src.get("platform", "chatgpt")
     explicit_proj = src.get("project")
-    msgs = []
+    fetch_page = None
 
     if bridge == "inbox_file":
         path_str = src.get("inbox_file")
@@ -362,17 +428,20 @@ def _scan_web_source(root, src, all_projects, ckpt):
         p = _source_path(root, path_str)
         if not p.is_file():
             return [], ckpt, f"待导入文件尚未生成：{p.name}"
-        msgs = _message_list(read(p))
+        data = read(p)
     elif bridge == "command":
         cmd = src.get("command")
         if not isinstance(cmd, list) or not cmd:
             raise ValueError("command 桥接需要参数列表")
-        env = dict(os.environ, LJ_SYNC_AFTER=str(cursor), LJ_SYNC_THREAD=str(src.get("thread", "")))
-        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", timeout=30, env=env)
-        if proc.returncode != 0:
-            raise RuntimeError(f"浏览器桥接命令返回非零状态：{proc.stderr.strip()[:160]}")
-        data = json.loads(proc.stdout or "[]")
-        msgs = _message_list(data)
+        def fetch_page(before):
+            env = dict(os.environ, LJ_SYNC_AFTER=str(cursor), LJ_SYNC_THREAD=str(src.get("thread", "")),
+                       LJ_SYNC_BEFORE=before)
+            proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", timeout=30, env=env)
+            if proc.returncode != 0:
+                raise RuntimeError("只读桥接执行失败，请在本机检查桥接日志")
+            return json.loads(proc.stdout)
+
+        data = fetch_page("")
     elif bridge == "cdp_check":
         port = int(src.get("cdp_port", 9222))
         url = f"http://127.0.0.1:{port}/json"
@@ -390,14 +459,17 @@ def _scan_web_source(root, src, all_projects, ckpt):
     else:
         raise ValueError(f"不支持的 bridge_type：{bridge}")
 
-    # Filter messages strictly AFTER cursor (if cursor present in stream)
-    if cursor and msgs:
-        ids = [str(m.get("id") or m.get("message_id") or "") for m in msgs]
-        if cursor in ids:
-            pos = ids.index(cursor)
-            msgs = msgs[pos + 1 :]
-        elif src.get("strict_cursor", bridge == "inbox_file"):
-            raise RuntimeError("未在返回消息中找到上次游标，保留原游标防止漏读")
+    # Legacy command bridges return only the delta after LJ_SYNC_AFTER.
+    paged = isinstance(data, dict) and ("has_more" in data or "pages" in data)
+    strict = paged or src.get("strict_cursor", bridge == "inbox_file")
+    msgs = _web_window(data, str(cursor), fetch=fetch_page, strict=strict, limit=src.get("max_pages", 100))
+    for msg in msgs:
+        if msg.get("role") not in ("user", "assistant", "tool", "system", "developer"):
+            raise ValueError("网页消息缺少可识别的角色，保留原位置")
+        if msg["role"] in ("user", "assistant"):
+            text = msg.get("text") or msg.get("content")
+            if not isinstance(text, str) or not text.strip() or msg.get("complete") is False:
+                raise ValueError("消息正文未加载完整，请核实后重试")
 
     candidates = extract_from_messages(
         msgs,
@@ -409,9 +481,7 @@ def _scan_web_source(root, src, all_projects, ckpt):
     )
     new_cursor = cursor
     if msgs:
-        last_id = msgs[-1].get("id") or msgs[-1].get("message_id")
-        if last_id:
-            new_cursor = str(last_id)
+        new_cursor = str(msgs[-1].get("id", msgs[-1].get("message_id")))
     return candidates, {**ckpt, "cursor": new_cursor}, f"检查 {len(msgs)} 条新增消息"
 
 

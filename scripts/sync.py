@@ -22,7 +22,7 @@ def register(sub):
             p.add_argument("--source", choices=SOURCES, required=True)
             p.add_argument("--thread", required=True, help="授权的对话 ID，不含 URL")
             p.add_argument("--time", required=True, help="当地时间 HH:MM")
-            p.add_argument("--mode", choices=MODES, default="marked")
+            p.add_argument("--mode", choices=MODES, default="smart")
         if action != "status":
             p.add_argument("--after", required=True, help="已检查的最后一条消息 ID")
         if action == "advance":

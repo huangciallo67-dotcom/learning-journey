@@ -27,6 +27,7 @@
 !/scripts/setup_schedule.ps1
 !/assets/
 !/assets/app.js
+!/assets/collect-chat.js
 !/assets/dashboard.html
 !/assets/style.css
 !/examples/
