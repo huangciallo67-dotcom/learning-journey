@@ -12,7 +12,7 @@
 ## Learning Journey v2 自动静默存档规则（强制执行）
 
 - 当本对话涉及学习辅导、习题练习、独立测验或错题批改，且出现以下任一事件时，**禁止等待用户开口要求保存**，必须在回复末尾自动静默调用本地 CLI 存档并刷新 `dashboard.html`：
-  1. 讲完 / 学完一个小节或知识点；
+  1. 用户明确学完一个小节。只讲解或阅读时记 read，未作答的题目不记练习。
   2. 用户提交练习、代码作业或测验答卷；
   3. 批改暴露出薄弱点、错因或踩坑表现；
   4. 旧易错点复测通过，需要更新脱敏状态。
@@ -26,4 +26,4 @@
 
 ## 3. 每晚本地会话补漏（可选）
 
-若你在 Codex 中未显式触发 `$learning-journey`，可在 `<learning-data>/sync/sources.json` 中开启 `local-codex-logs`（指向 `%USERPROFILE%/.codex/sessions` 或本地笔记目录），配合 `scripts/setup_schedule.ps1` 每晚自动无口令增量收割并按内容指纹去重。
+若你在 Codex 中未显式触发 `$learning-journey`，可在 `<learning-data>/sync/sources.json` 中开启 `local-codex-logs`（指向 `%USERPROFILE%/.codex/sessions` 或本地笔记目录），仅在获授权的范围内检查增量。默认模板按 `marked` 只接受开头带标记的小结，明确选用 `smart` 才识别自然对话。详见 [同步说明](../references/sync.md)。
