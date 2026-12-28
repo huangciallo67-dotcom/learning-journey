@@ -582,6 +582,93 @@ class Journey(unittest.TestCase):
         for forbidden in ("mathjax", "katex", "cdn.jsdelivr", "cdnjs.cloudflare"):
             self.assertNotIn(forbidden, page.lower())
 
+    def test_markdown_split_modes_incremental_sync(self):
+        import auto_sync
+
+        notes_dir = self.root / "notes"
+        notes_dir.mkdir(parents=True, exist_ok=True)
+        table_md = notes_dir / "progress.md"
+        table_md.write_text(
+            "# 进度表\n\n| 日期 | Day | 内容 | 备注 |\n| :--- | :--- | :--- | :--- |\n"
+            "| 2025-01-02 | Day 1 | 向量加法 完整打卡（复习 5/5） | 历史旧行不应重复导入 |\n",
+            encoding="utf-8",
+        )
+        headings_md = notes_dir / "cheatsheet.md"
+        headings_md.write_text(
+            "# 小抄\n\n## 1. 旧章节\n- 线性变换历史旧记录不应导入。\n",
+            encoding="utf-8",
+        )
+        cfg = {
+            "version": 1,
+            "sources": [
+                {
+                    "name": "md-table",
+                    "type": "local",
+                    "enabled": True,
+                    "platform": "antigravity",
+                    "project": self.pid,
+                    "mode": "smart",
+                    "split_mode": "table_rows",
+                    "start_from_now": True,
+                    "path": str(table_md),
+                },
+                {
+                    "name": "md-headings",
+                    "type": "local",
+                    "enabled": True,
+                    "platform": "antigravity",
+                    "project": self.pid,
+                    "mode": "smart",
+                    "split_mode": "headings",
+                    "start_from_now": True,
+                    "path": str(headings_md),
+                },
+            ],
+        }
+        (self.root / "sync").mkdir(parents=True, exist_ok=True)
+        (self.root / "sync" / "sources.json").write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")
+
+        # First run seeds existing blocks without importing history
+        r0 = auto_sync.run_sync(self.root)
+        self.assertEqual(r0["added"], 0)
+
+        # Append one brand-new table row and one brand-new ## heading section (advance mtime explicitly)
+        import os, time
+        now_t = time.time() + 5
+        table_md.write_text(
+            table_md.read_text(encoding="utf-8")
+            + "| 2025-01-03 | Day 2 | 向量加法 完整打卡（复习 4/5；选词 2/2） | 需巩固符号粗心 |\n",
+            encoding="utf-8",
+        )
+        headings_md.write_text(
+            headings_md.read_text(encoding="utf-8")
+            + "\n## 2. 线性变换微课第 1 节\n- 已学完线性变换基础，打卡全对，演练路径 C:\\demo\\app.py 通过。\n",
+            encoding="utf-8",
+        )
+        os.utime(table_md, (now_t, now_t))
+        os.utime(headings_md, (now_t, now_t))
+
+        r1 = auto_sync.run_sync(self.root)
+        self.assertEqual(r1["added"], 2)
+        # Re-running with no changes imports 0 duplicates
+        r2 = auto_sync.run_sync(self.root)
+        self.assertEqual(r2["added"], 0)
+
+        # Real-time auto-record right after updating markdown acknowledges new block so nightly sync skips duplicate
+        now_t2 = time.time() + 10
+        table_md.write_text(
+            table_md.read_text(encoding="utf-8")
+            + "| 2025-01-04 | Day 3 | 向量加法 完整打卡（复习 5/5） | 实时钩子已写入 |\n",
+            encoding="utf-8",
+        )
+        os.utime(table_md, (now_t2, now_t2))
+        self.cli(
+            "auto-record", "--project", self.pid, "--node", "vector", "--kind", "practice",
+            "--note", "Day 3 实时自动存档完成", "--platform", "antigravity", "--capture-mode", "auto_agent",
+        )
+        r3 = auto_sync.run_sync(self.root)
+        self.assertEqual(r3["added"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
