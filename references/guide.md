@@ -2,6 +2,8 @@
 
 以下以 J 代指从技能根目录运行的 `python -B scripts/journey.py`。全局参数放在子命令之前，如 J --data ../trial-data list。优先顺序为 --data、LEARNING_JOURNEY_DATA 环境变量、用户主目录下 .learning-journey/data-dir.txt 中的一行绝对路径、默认 ~/learning-data。数据目录和 Skill 目录不能相互包含。首次 list 为空也正常。路径含空格时加双引号。
 
+成功执行 create、replan、log、auto-record 和错题增改命令后会重建仪表盘。若提示“记录已保存，仪表盘未更新”，请核对项目后单独运行 J dashboard。报告默认展示近 7 天及前 7 天，切到本周或本月时会对照完整的上周或上月。阶段进度补录影响已学数量，调整路线可能改变分母。仅编辑易错点说明不会增加练习次数或推迟最近学习日期。
+
 ## 常用操作
 
 ~~~text
@@ -21,6 +23,7 @@ J log algebra goal --note "能独立解读二维变换"
 J log algebra pause --note "暂停到我主动恢复"
 J log algebra resume --note "从订正题继续"
 J replan revised.json --note "补充基础，保留旧题记录"
+J error list algebra
 J weak algebra
 J next algebra
 J validate
